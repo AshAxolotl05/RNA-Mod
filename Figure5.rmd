@@ -1,0 +1,565 @@
+# Original Bar plots
+```{r}
+library(readxl)
+library(limma)
+
+# load dataframe
+df <- read_excel("Rouhanifard_C188_pivot.xlsx", sheet = "Rouhanifard_C188")
+df2 = read.csv("C:/Users/scull/Downloads/260906_Rouhanifard_005_Protein_Summary.csv")
+
+df2 = dplyr::rename(df2, `Gene ID` = gene_id)
+
+df = dplyr::rename(df, WT_rep1 = `260217_Rouhanifard_S02a_Slot1-2_1_780`, WT_rep2 = `260217_Rouhanifard_S02b_Slot1-2_1_781`,
+            DUS1LKO_rep1 = `260217_Rouhanifard_S03a_Slot1-3_1_783`, DUS1LKO_rep2 = `260217_Rouhanifard_S03b_Slot1-3_1_784`, 
+            DUS2KO_rep1 = `260217_Rouhanifard_S01a_Slot1-1_1_777`, DUS2KO_rep2 = `260217_Rouhanifard_S01b_Slot1-1_1_778`)
+
+df = merge(df, df2, by = "Gene ID")
+
+df = dplyr::rename(df, WT_rep3 = X260906_Rouhanifard_005_A549_WT_Slot2.2_1_2640_pg_quantity,
+            DUS1LKO_rep3 = X260906_Rouhanifard_005_A549_DUS1_KO_Slot2.3_1_2636_pg_quantity,
+            DUS2KO_rep3 = X260906_Rouhanifard_005_A549_DUS2_KO_Slot2.4_1_2638_pg_quantity)
+
+
+# handle NA
+for (col in names(df)) {
+  if (is.numeric(df[[col]])) {
+    df[[col]][is.na(df[[col]])] <- 0
+  }
+}
+
+#  Biological replicates
+df$WT_BIOL1 = rowMeans(cbind(df$WT_rep1, df$WT_rep2))
+df$WT_BIOL2 = df$WT_rep3
+
+df$DUS1L_KO_BIOL1  = rowMeans(cbind(df$DUS1LKO_rep1, df$DUS1LKO_rep2))
+df$DUS1L_KO_BIOL2  = df$DUS1LKO_rep3
+
+df$DUS2_KO_BIOL1 = rowMeans(cbind(df$DUS2KO_rep1, df$DUS2KO_rep2))
+df$DUS2_KO_BIOL2 = df$DUS2KO_rep3
+
+# normalization
+df$WT_BIOL1_norm = df$WT_BIOL1 / sum(df$WT_BIOL1)
+df$WT_BIOL2_norm = df$WT_BIOL2 / sum(df$WT_BIOL2)
+
+df$DUS1L_KO_BIOL1_norm  = df$DUS1L_KO_BIOL1 / sum(df$DUS1L_KO_BIOL1)
+df$DUS1L_KO_BIOL2_norm  = df$DUS1L_KO_BIOL2 / sum(df$DUS1L_KO_BIOL2)
+
+df$DUS2_KO_BIOL1_norm = df$DUS2_KO_BIOL1 / sum(df$DUS2_KO_BIOL1)
+df$DUS2_KO_BIOL2_norm = df$DUS2_KO_BIOL2 / sum(df$DUS2_KO_BIOL2)
+        
+df = df[, c("Gene ID", "WT_BIOL1", "WT_BIOL2", "WT_rep1", "WT_rep2", "WT_rep3",
+            "DUS1L_KO_BIOL1", "DUS1L_KO_BIOL2", "DUS1LKO_rep1", "DUS1LKO_rep2", "DUS1LKO_rep3",
+            "DUS2_KO_BIOL1", "DUS2_KO_BIOL2", "DUS2KO_rep1", "DUS2KO_rep2", "DUS2KO_rep3")]
+
+
+
+#significance
+# make expression matrix
+df=df[!duplicated(df$`Gene ID`),]
+expr = as.matrix(df[, c("WT_BIOL1_norm", "WT_BIOL2_norm",
+                         "DUS1L_KO_BIOL1_norm", "DUS1L_KO_BIOL1_norm",
+                         "DUS2_KO_BIOL1_norm", "DUS2_KO_BIOL2_norm")])
+
+rownames(expr) = df$`Gene ID`
+
+group = factor(
+  c("WT", "WT", "DUS1L_KO", "DUS1L_KO", "DUS2_KO",  "DUS2_KO"),
+  levels = c("WT", "DUS1L_KO", "DUS2_KO")
+)
+
+# build design matrix + fit model
+design = model.matrix(~ 0 + group)
+colnames(design) = levels(group)
+
+
+fit = lmFit(expr, design)
+
+#setup contrasts
+contrast_matrix = makeContrasts(
+  DUS1L_vs_WT = DUS1L_KO - WT,
+  DUS2_vs_WT  = DUS2_KO - WT,
+  levels = design
+)
+
+fit2 = contrasts.fit(fit, contrast_matrix)
+
+#Run empirical Bayes moderation
+fit2 = eBayes(fit2)
+
+# extract results
+results_DUS1L = topTable(fit2, coef = "DUS1L_vs_WT", number = Inf)
+results_DUS2  = topTable(fit2, coef = "DUS2_vs_WT",  number = Inf)
+
+df$p.DUS1L = results_DUS1L[df$`Gene ID`, "P.Value"]
+df$p.DUS2 = results_DUS2[df$`Gene ID`, "P.Value"]
+
+# SELECT GENES
+df= df[df$`Gene ID` %in% c("DUS1L", "DUS2", "TRUB1"),]
+
+# with just t test
+
+genes = c("DUS1L", "DUS2", "TRUB1")
+
+for(g in genes){
+  wt = df[df$`Gene ID`== g, c("WT_BIOL1", "WT_BIOL2_norm")]
+  dus1l_ko = df[df$`Gene ID`== g, c("DUS1L_KO_BIOL1_norm", "DUS1L_KO_BIOL2_norm")]
+  dus2_ko = df[df$`Gene ID`== g, c("DUS2_KO_BIOL1_norm", "DUS2_KO_BIOL2_norm")]
+  
+ df$p.DUS1L.ttest[df$`Gene ID`== g] = t.test(wt, dus1l_ko)$p.value
+ df$p.DUS2.ttest[df$`Gene ID`==g] = t.test(wt, dus2_ko)$p.value
+}
+
+means_mat = t(as.matrix(data.frame(
+  WT       = rowMeans(df[, c("WT_BIOL1", "WT_BIOL2")]),
+  DUS1L_KO = rowMeans(df[, c("DUS1L_KO_BIOL1", "DUS1L_KO_BIOL2")]),
+  DUS2_KO  = rowMeans(df[, c("DUS2_KO_BIOL1", "DUS2_KO_BIOL2")])
+)))
+
+lower_mat = t(as.matrix(cbind(df$WT_BIOL1, df$DUS1L_KO_BIOL1, df$DUS2_KO_BIOL1)))
+upper_mat = t(as.matrix(cbind(df$WT_BIOL2, df$DUS1L_KO_BIOL2, df$DUS2_KO_BIOL2)))
+
+rownames(means_mat) = df$`Gene ID`
+colnames(means_mat) = c("WT", "DUS1L KO", "DUS2 KO")
+
+
+colors = c("#F2A6A6", "green", "#56BCF9")
+
+pdf("Figure2_D.pdf", width = 9)
+
+
+bp = barplot(means_mat,
+        beside = TRUE,
+        col = colors,
+        border = "black",
+        ylim = c(0, 500),
+        ylab = "Protein Abundance",
+        xaxt = "n")
+
+# use biological replicates as error bars
+arrows(
+  x0 = bp, y0 = lower_mat,
+  x1 = bp, y1 = upper_mat,
+  angle = 90, code = 3, length = 0.03
+)
+
+# significance asterisks 
+sig_symbol <- function(p) {
+  if (is.na(p)) return("")
+  if (p < 0.001) return("***")
+  if (p < 0.01)  return("**")
+  if (p < 0.05)  return("*")
+  else return("")
+}
+
+for (i in ncol(bp)) {
+  # DUS1L_KO bar (row 2)
+  star_dus1l = sig_symbol(df$p.DUS1L[i]) 
+  if (star_dus1l != "") {
+    text(x = bp[2, i], y = means_mat[2, i] + 70, labels = star_dus1l, cex = 1.5, col = "green", xpd = TRUE)
+    # bp[2, i] gets 2nd column of ith group
+  }
+  
+   # Dus2_KO bar (row 3)
+  star_dus2 = sig_symbol(df$p.DUS2[i])
+  if (star_dus2 != "") {
+    text(x = bp[3, i], y = means_mat[3, i] + 70, labels = star_dus2, cex = 2, col = "#56BCF9", xpd = TRUE)
+    # bp[2, i] gets 3rd column of ith group
+  }
+}
+
+#gene labels
+group_centers <- colMeans(bp)
+text(x = group_centers, y = -50, labels = rownames(means_mat), xpd = TRUE, font = 3)
+
+head(df)
+dev.off()
+
+# write.csv(df, "pvalue_table_norm.csv")
+```
+
+
+
+A549 TPM
+```{r}
+library(limma)
+transcripts = read.csv("A549_DHU_KOs.csv")
+
+# mean and sd
+transcripts$DUS1L_KO_mean = rowMeans(transcripts[, c("DUS1L_KO_1.TPM", "DUS1L_KO_2.TPM")])
+transcripts$DUS2_KO_mean = rowMeans(transcripts[, c("DUS2_KO_1.TPM", "DUS2_KO_2.TPM")])
+
+transcripts$DUS1L_KO_sd = apply(transcripts[, c("DUS1L_KO_1.TPM", "DUS1L_KO_2.TPM")], 1, sd)
+transcripts$DUS2_KO_sd = apply(transcripts[, c("DUS2_KO_1.TPM", "DUS2_KO_2.TPM")], 1, sd)
+transcripts$WT_sd = 0 # only one WT replicate
+
+select = transcripts[transcripts$Gene.Name %in% c("DUS1L", "DUS2", "TRUB1", "PUS7"),]
+
+
+# ---- limma ----
+expr <- as.matrix(select[, c("WT.TPM", "DUS1L_KO_1.TPM", "DUS1L_KO_2.TPM", "DUS2_KO_1.TPM", "DUS2_KO_2.TPM")])
+rownames(expr) <- select$Gene.Name
+
+group_factor <- factor(c("WT","DUS1L_KO","DUS1L_KO", "Dus2_KO","Dus2_KO"),
+                        levels = c("WT","Dus2_KO","DUS1L_KO"))
+
+
+
+
+design <- model.matrix(~0 + group_factor)
+colnames(design) <- levels(group_factor)
+
+fit <- lmFit(expr, design)
+contrasts <- makeContrasts(
+  Dus2_vs_WT  = Dus2_KO - WT,
+  DUS1L_vs_WT = DUS1L_KO - WT,
+  levels = design
+)
+ 
+fit2 <- contrasts.fit(fit, contrasts)
+fit2 <- eBayes(fit2)
+
+res_dus2  <- topTable(fit2, coef = "Dus2_vs_WT",  number = Inf, sort.by = "none")
+res_dus1l <- topTable(fit2, coef = "DUS1L_vs_WT", number = Inf, sort.by = "none")
+
+# match back onto df 
+select$p_Dus2  <- res_dus2[select$Gene.Name, "P.Value"]
+select$p_DUS1L <- res_dus1l[select$Gene.Name, "P.Value"]
+
+means = t(as.matrix(select[, c("WT.TPM","DUS1L_KO_mean","DUS2_KO_mean")]))
+sds = t(as.matrix(select[, c("WT_sd", "DUS1L_KO_sd", "DUS2_KO_sd")]))
+colnames(means) = select$Gene.Name
+rownames(means) = c("WT", "DUS1L KO","Dus2 KO")
+
+pdf("WriterTranscriptExpression.pdf")
+bp = barplot(means,
+        beside = TRUE,
+        col = c( "black","firebrick", "steelblue"),
+        border = "black",
+        main = "Transcript Expression Across 3 Cell Types",
+        ylim = c(0, 100),
+        ylab = "TPM",
+        names.arg = rep("", ncol(means)),
+        legend.text = rownames(means),
+        args.legend = list(x = "top", bty = "n", horiz = TRUE))
+
+
+# gene labels
+group_centers <- colMeans(bp)
+text(x = group_centers, y = -5, labels = colnames(means), srt = 45, xpd = TRUE, font = 3)
+
+arrows(
+  x0 = bp, y0 = means - sds,
+  x1 = bp, y1 = means + sds,
+  angle = 90, code = 3, length = 0.03
+)
+
+# significance asterisks 
+sig_symbol <- function(p) {
+  if (p < 0.05)  return("*")
+  return("")
+}
+
+select$p_Dus2
+select$p_DUS1L
+
+for (i in seq_len(ncol(bp))) {
+  # Dus2_KO bar 
+  star_dus2 <- sig_symbol(select$p_Dus2[i])
+  if (star_dus2 != "") {
+    text(x = bp[3, i], y = means[3, i] + sds[3,i] + 2,
+         labels = star_dus2, cex = 3, col = "steelblue", xpd = TRUE)
+  }
+  
+  # DUS1L_KO bar
+  star_dus1l <- sig_symbol(select$p_DUS1L[i])
+  if (star_dus1l != "") {
+    text(x = bp[2, i], y = means[2, i] + sds[2, i] + 2,
+         labels = star_dus1l, cex = 3, col = "firebrick", xpd = TRUE)
+  }
+}
+dev.off()
+
+```
+
+
+# PANEL B: A549 Protein Abundance Normalized by WT
+
+```{r}
+library(readxl)
+library(limma)
+
+# load dataframe
+df <- read_excel("Rouhanifard_C188_pivot.xlsx", sheet = "Rouhanifard_C188")
+
+df = dplyr::rename(df, WT_rep1 = `260217_Rouhanifard_S02a_Slot1-2_1_780`, WT_rep2 = `260217_Rouhanifard_S02b_Slot1-2_1_781`,
+            DUS1LKO_rep1 = `260217_Rouhanifard_S03a_Slot1-3_1_783`, DUS1LKO_rep2 = `260217_Rouhanifard_S03b_Slot1-3_1_784`, 
+            DUS2KO_rep1 = `260217_Rouhanifard_S01a_Slot1-1_1_777`, DUS2KO_rep2 = `260217_Rouhanifard_S01b_Slot1-1_1_778`)
+
+# handle NA
+for (col in names(df)) {
+  if (is.numeric(df[[col]])) {
+    df[[col]][is.na(df[[col]])] <- 0
+  }
+}
+
+#  Biological replicates
+
+# normalization
+df$DUS1LKO_rep1  = df$DUS1LKO_rep1 / df$WT_rep1
+df$DUS2KO_rep1 = df$DUS2KO_rep1 / df$WT_rep1
+df$WT_rep1 = df$WT_rep1 / df$WT_rep1
+
+df$DUS1LKO_rep2  = df$DUS1LKO_rep2 / df$WT_rep2
+df$DUS2KO_rep2 = df$DUS2KO_rep2 / df$WT_rep2
+df$WT_rep2 = df$WT_rep2 / df$WT_rep2
+
+df$WT_mean = rowMeans(cbind(df$WT_rep1, df$WT_rep2))
+df$DUS1LKO_mean  = rowMeans(cbind(df$DUS1LKO_rep1, df$DUS1LKO_rep2))
+df$DUS2KO_mean = rowMeans(cbind(df$DUS2KO_rep1, df$DUS2KO_rep2))
+
+df$WT_sd = apply(cbind(df$WT_rep1, df$WT_rep2), 1, sd)
+df$DUS1LKO_sd = apply(cbind(df$DUS1LKO_rep1, df$DUS1LKO_rep2), 1, sd)
+df$DUS2KO_sd = apply(cbind(df$DUS2KO_rep1, df$DUS2KO_rep2), 1, sd)
+
+        
+df = df[, c("Gene ID", "WT_rep1", "WT_rep2", "WT_mean", "WT_sd",
+            "DUS1LKO_rep1", "DUS1LKO_rep2", "DUS1LKO_mean", "DUS1LKO_sd",
+            "DUS2KO_rep1", "DUS2KO_rep2", "DUS2KO_mean", "DUS2KO_sd")]
+
+
+
+#significance
+# make expression matrix
+df=df[!is.na(df$`Gene ID`) & !duplicated(df$`Gene ID`),]
+expr = as.matrix(df[, c("WT_rep1", "WT_rep2",
+                         "DUS1LKO_rep1", "DUS1LKO_rep1",
+                         "DUS2KO_rep1", "DUS2KO_rep2")])
+
+rownames(expr) = df$`Gene ID`
+
+group = factor(
+  c("WT", "WT", "DUS1L_KO", "DUS1L_KO", "DUS2_KO",  "DUS2_KO"),
+  levels = c("WT", "DUS1L_KO", "DUS2_KO")
+)
+
+# build design matrix + fit model
+design = model.matrix(~ 0 + group)
+colnames(design) = levels(group)
+
+fit = lmFit(expr, design)
+
+#setup contrasts
+contrast_matrix = makeContrasts(
+  DUS1L_vs_WT = DUS1L_KO - WT,
+  DUS2_vs_WT  = DUS2_KO - WT,
+  levels = design
+)
+
+fit2 = contrasts.fit(fit, contrast_matrix)
+
+#Run empirical Bayes moderation
+fit2 = eBayes(fit2)
+
+# extract results
+results_DUS1L = topTable(fit2, coef = "DUS1L_vs_WT", number = Inf)
+results_DUS2  = topTable(fit2, coef = "DUS2_vs_WT",  number = Inf)
+
+df$p.DUS1L = results_DUS1L[df$`Gene ID`, "P.Value"]
+df$p.DUS2 = results_DUS2[df$`Gene ID`, "P.Value"]
+
+# SELECT GENES
+df= df[df$`Gene ID` %in% c("DUS1L", "DUS2", "TRUB1"),]
+
+means_mat = t(as.matrix(data.frame(
+  WT       = df$WT_mean,
+  DUS1L_KO = df$DUS1LKO_mean,
+  DUS2_KO  = df$DUS2KO_mean
+)))
+
+
+upper_mat = t(as.matrix(cbind(df$WT_mean + df$WT_sd, df$DUS1LKO_mean + df$DUS1LKO_sd, df$DUS2KO_mean + df$DUS2KO_sd)))
+lower_mat = t(as.matrix(cbind(df$WT_mean - df$WT_sd, df$DUS1LKO_mean - df$DUS1LKO_sd, df$DUS2KO_mean - df$DUS2KO_sd)))
+
+colnames(means_mat) = df$`Gene ID`
+rownames(means_mat) = c("WT", "DUS1L KO", "DUS2 KO")
+
+colors = c("#F2A6A6", "green", "#56BCF9")
+pdf("Figure2_D_norm.pdf", width = 9)
+
+bp = barplot(means_mat,
+        beside = TRUE,
+        col = colors,
+        ylim = c(0,3),
+        border = "black",
+        ylab = "Protein Abundance",
+        xaxt = "n",
+        names.arg = rep("", ncol(means_mat)),
+        legend.text = rownames(means_mat),
+        args.legend = list(x = "top", bty = "n", horiz = TRUE))
+
+# SD Error Bars
+arrows(
+  x0 = bp, y0 = lower_mat,
+  x1 = bp, y1 = upper_mat,
+  angle = 90, code = 3, length = 0.03
+)
+
+# significance asterisks 
+sig_symbol <- function(p) {
+  if (is.na(p)) return("")
+  if (p < 0.001) return("***")
+  if (p < 0.01)  return("**")
+  if (p < 0.05)  return("*")
+  else return("")
+}
+
+for (i in seq_len(ncol(bp))) {
+  print(i)
+  # DUS1L_KO bar (row 2)
+  star_dus1l = sig_symbol(df$p.DUS1L[i]) 
+  if (star_dus1l != "") {
+    text(x = bp[2, i], y = means_mat[2, i] + 0.2, labels = star_dus1l, cex = 1.5, col = "green", xpd = TRUE)
+    # bp[2, i] gets 2nd column of ith group
+  }
+  
+   # Dus2_KO bar (row 3)
+  star_dus2 = sig_symbol(df$p.DUS2[i])
+  print(star_dus2)
+  if (star_dus2 != "") {
+    text(x = bp[3, i], y = means_mat[3, i] + 0.2, labels = star_dus2, cex = 2, col = "#56BCF9", xpd = TRUE)
+    # bp[3, i] gets 3rd column of ith group
+  }
+}
+
+#gene labels
+group_centers <- colMeans(bp)
+text(x = group_centers, y = -.15, labels = colnames(means_mat), xpd = TRUE, srt = 45,font = 3)
+
+head(df)
+dev.off()
+
+
+```
+
+
+
+# PANEL A: A549 TPM Normalized by WT 
+```{r}
+library(limma)
+transcripts = read.csv("A549_DHU_KOs.csv")
+
+# divide by WT
+transcripts$DUS1L_KO_1.TPM = transcripts$DUS1L_KO_1.TPM / transcripts$WT.TPM
+transcripts$DUS1L_KO_2.TPM = transcripts$DUS1L_KO_2.TPM / transcripts$WT.TPM
+
+transcripts$DUS2_KO_1.TPM = transcripts$DUS2_KO_1.TPM / transcripts$WT.TPM
+transcripts$DUS2_KO_2.TPM = transcripts$DUS2_KO_2.TPM / transcripts$WT.TPM
+
+transcripts$WT.TPM = transcripts$WT.TPM / transcripts$WT.TPM
+
+
+
+# mean and sd
+transcripts$DUS1L_KO_mean = rowMeans(transcripts[, c("DUS1L_KO_1.TPM", "DUS1L_KO_2.TPM")])
+transcripts$DUS2_KO_mean = rowMeans(transcripts[, c("DUS2_KO_1.TPM", "DUS2_KO_2.TPM")])
+
+transcripts$DUS1L_KO_sd = apply(transcripts[, c("DUS1L_KO_1.TPM", "DUS1L_KO_2.TPM")], 1, sd)
+transcripts$DUS2_KO_sd = apply(transcripts[, c("DUS2_KO_1.TPM", "DUS2_KO_2.TPM")], 1, sd)
+transcripts$WT_sd = 0 # only one WT replicate
+
+select = transcripts[transcripts$Gene.Name %in% c("DUS1L", "DUS2", "TRUB1", "PUS7"),]
+
+
+# ---- limma ----
+expr <- as.matrix(select[, c("WT.TPM", "DUS1L_KO_1.TPM", "DUS1L_KO_2.TPM", "DUS2_KO_1.TPM", "DUS2_KO_2.TPM")])
+rownames(expr) <- select$Gene.Name
+
+group_factor <- factor(c("WT","DUS1L_KO","DUS1L_KO", "Dus2_KO","Dus2_KO"),
+                        levels = c("WT","Dus2_KO","DUS1L_KO"))
+
+
+design <- model.matrix(~0 + group_factor)
+colnames(design) <- levels(group_factor)
+
+fit <- lmFit(expr, design)
+contrasts <- makeContrasts(
+  Dus2_vs_WT  = Dus2_KO - WT,
+  DUS1L_vs_WT = DUS1L_KO - WT,
+  levels = design
+)
+ 
+fit2 <- contrasts.fit(fit, contrasts)
+fit2 <- eBayes(fit2)
+
+res_dus2  <- topTable(fit2, coef = "Dus2_vs_WT",  number = Inf, sort.by = "none")
+res_dus1l <- topTable(fit2, coef = "DUS1L_vs_WT", number = Inf, sort.by = "none")
+
+# match back onto df 
+select$p_Dus2  <- res_dus2[select$Gene.Name, "P.Value"]
+select$p_DUS1L <- res_dus1l[select$Gene.Name, "P.Value"]
+
+means = t(as.matrix(select[, c("WT.TPM","DUS1L_KO_mean","DUS2_KO_mean")]))
+sds = t(as.matrix(select[, c("WT_sd", "DUS1L_KO_sd", "DUS2_KO_sd")]))
+colnames(means) = select$Gene.Name
+rownames(means) = c("WT", "DUS1L KO","DUS2 KO")
+
+pdf("WriterTranscriptExpression_normalized.pdf", width =9)
+bp = barplot(means,
+        beside = TRUE,
+        col = c("#F2A6A6", "green", "#56BCF9"),
+        border = "black",
+        ylim = c(0, 1.75),
+        ylab = "TPM (Normalized By WT)",
+        names.arg = rep("", ncol(means)),
+        legend.text = rownames(means),
+        args.legend = list(x = "top", bty = "n", horiz = TRUE))
+
+
+# gene labels
+group_centers <- colMeans(bp)
+text(x = group_centers, y = -0.15, labels = colnames(means), srt = 45, xpd = TRUE, font = 3)
+
+arrows(
+  x0 = bp, y0 = means - sds,
+  x1 = bp, y1 = means + sds,
+  angle = 90, code = 3, length = 0.03
+)
+
+# significance asterisks 
+sig_symbol <- function(p) {
+  if (is.na(p)) return("")
+  if (p < 0.001) return("***")
+  if (p < 0.01)  return("**")
+  if (p < 0.05)  return("*")
+  else return("")
+}
+
+select$p_Dus2
+select$p_DUS1L
+
+for (i in seq_len(ncol(bp))) {
+  # Dus2_KO bar 
+  star_dus2 <- sig_symbol(select$p_Dus2[i])
+  if (star_dus2 != "") {
+    text(x = bp[3, i], y = means[3, i] + sds[3,i] + 0.2,
+         labels = star_dus2, cex = 2, col = "#56BCF9", xpd = TRUE)
+  }
+  
+  # DUS1L_KO bar
+  star_dus1l <- sig_symbol(select$p_DUS1L[i])
+  if (star_dus1l != "") {
+    text(x = bp[2, i], y = means[2, i] + sds[2, i] + 0.2,
+         labels = star_dus1l, cex = 2, col = "green", xpd = TRUE)
+  }
+}
+
+dev.off()
+```
+
+
+
+
+
+
+
+
