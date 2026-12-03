@@ -67,7 +67,7 @@ codons = merge(tx_sites, df, by = c("Annotation", "chr", "position")) %>%
   dplyr::select(Annotation, chr, position, strand, kmer, codon_type, base, codon, tx_pos, utr5_len, cds_len)
 
 # Restrict to only codons in CDS
-codons = codons[codons$tx_pos >= codons$utr5_len & codons$tx_pos <= codons$utr5_len + codons$cds_len, ]
+codons = codons[which(codons$tx_pos > codons$utr5_len & codons$tx_pos <= codons$utr5_len + codons$cds_len), ]
 
 # Amino Acid Computation
 codon_to_amino_acid <- c(
@@ -95,6 +95,6 @@ codons$amino_acid[is.na(codons$amino_acid)] = "Unknown"
 codons[codons$codon %in% c("ATG", "TAA", "TAG", "TGA"),]
 dplyr::count(codons, codon_type)
 dplyr::count(codons, codon)
-write.csv(codons, outfile)
+write.csv(codons, outfile, row.names = FALSE)
 
 ```
