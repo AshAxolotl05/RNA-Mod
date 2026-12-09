@@ -1,0 +1,717 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+```{r}
+library(readxl)
+library(limma)
+library(tidyr)
+
+df = read_excel("C:/Users/scull/RNA-Mod/251113_Rouhanifard_001-results.proteinpgquantity.xlsx", sheet = "251113_Rouhanifard_001-results.")
+
+targets = c("PSMB2","PARP4", "PFKP", "PMPCB", "RNF167", "SCP2", "TPRA1", "IDI1", "LAPTM4A", "CDC6", "AASDHPPT", "AK2", "DKC1", "FBXO5", "GTF3C2",
+            "CCT7", "IMMT", "DIABLO", "COX16", "GTF2F1", "BCAS3")
+
+# handle NA
+for (col in names(df)) {
+  if (is.numeric(df[[col]])) {
+    df[[col]][is.na(df[[col]])] <- 0
+  }
+}
+
+# normalization
+# cols = c("251113_Rouhanifard_001_WT_01_Slot2-10_1_501_pg_quantity","251113_Rouhanifard_001_WT_02_Slot2-10_1_502_pg_quantity", "251113_Rouhanifard_001_WT_03_Slot2-10_1_503_pg_quantity", "251113_Rouhanifard_001_KO_01_Slot2-11_1_506_pg_quantity", "251113_Rouhanifard_001_KO_02_Slot2-11_1_507_pg_quantity", "251113_Rouhanifard_001_KO_03_Slot2-11_1_508_pg_quantity")
+# df[, cols] = apply(df[, cols], 2, function(x) x / sum(x))
+
+
+# summary statistics
+df$KO_mean = rowMeans(df[, c("251113_Rouhanifard_001_KO_01_Slot2-11_1_506_pg_quantity", "251113_Rouhanifard_001_KO_02_Slot2-11_1_507_pg_quantity", "251113_Rouhanifard_001_KO_03_Slot2-11_1_508_pg_quantity")])
+df$WT_mean = rowMeans(df[, c("251113_Rouhanifard_001_WT_01_Slot2-10_1_501_pg_quantity","251113_Rouhanifard_001_WT_02_Slot2-10_1_502_pg_quantity", "251113_Rouhanifard_001_WT_03_Slot2-10_1_503_pg_quantity")])    
+
+df$KO_sd = apply(df[, c("251113_Rouhanifard_001_KO_01_Slot2-11_1_506_pg_quantity", "251113_Rouhanifard_001_KO_02_Slot2-11_1_507_pg_quantity", "251113_Rouhanifard_001_KO_03_Slot2-11_1_508_pg_quantity")], 1, sd)
+
+df$WT_sd = apply(df[, c("251113_Rouhanifard_001_WT_01_Slot2-10_1_501_pg_quantity","251113_Rouhanifard_001_WT_02_Slot2-10_1_502_pg_quantity", "251113_Rouhanifard_001_WT_03_Slot2-10_1_503_pg_quantity")], 1, sd)    
+
+# Limma 
+df = df[!duplicated(df$gene_id),]
+df=df[!is.na(df$gene_id),]
+expressions = as.matrix(df[, c("251113_Rouhanifard_001_WT_01_Slot2-10_1_501_pg_quantity","251113_Rouhanifard_001_WT_02_Slot2-10_1_502_pg_quantity", "251113_Rouhanifard_001_WT_03_Slot2-10_1_503_pg_quantity", "251113_Rouhanifard_001_KO_01_Slot2-11_1_506_pg_quantity", "251113_Rouhanifard_001_KO_02_Slot2-11_1_507_pg_quantity", "251113_Rouhanifard_001_KO_03_Slot2-11_1_508_pg_quantity")])
+rownames(expressions) = df$gene_id
+group = factor(c("WT", "WT", "WT", "KO", "KO", "KO"), levels = c("WT", "KO"))
+
+
+# design matrix
+design = model.matrix(~0 + group)
+colnames(design) = levels(group)
+
+fit = lmFit(expressions, design)
+
+# contrasts
+contrast_matrix = makeContrasts(
+  WT_vs_TRUB1KO = WT - KO,
+  levels = design
+)
+
+fit2 = contrasts.fit(fit, contrast_matrix)
+
+# Bayes moderation
+
+fit2 = eBayes(fit2)
+
+# significance asterisks 
+sig_symbol <- function(p) {
+  if (is.na(p)) return("")
+  if (p < 0.001) return("***")
+  if (p < 0.01)  return("**")
+  if (p < 0.05)  return("*")
+  else return("")
+}
+
+```
+
+
+
+
+#select targets (RUN TOP CHUNK AND THEN THIS)
+```{r}
+df = df[df$gene_id %in% c("NXF1", "NXT1", "ALYREF", "DDX39B", "UAP56", "THOC1-7", "SRSF3", "GANP", "MCM3AP", "TPR", "DDX19B", "GLE1", "NUP42",
+                          "NUPL2", "NUP214", "DDX1", "CSTF2", "DDX3X"),]
+
+#extract limma results
+res_KO = topTable(fit2, coef= "WT_vs_TRUB1KO", number=Inf)
+df$p.KO = res_KO[df$gene_id, "adj.P.Val"]
+
+# matrices
+mean_mat = t(as.matrix(df[, c("WT_mean", "KO_mean")]))
+colnames(mean_mat) = df$gene_id
+rownames = c("WT", "TRUB1 KO")
+
+sd_mat = t(as.matrix(df[, c("WT_sd", "KO_sd")]))
+
+
+#pdf("HeLa_targets_abundance_NORMALIZED.pdf", width = 10)
+par(mar=c(4, 5, 1, 2))
+bp = barplot(mean_mat, beside = TRUE, col = c("grey", "forestgreen"),
+             ylab = "Protein Abundance\n(Mean of n=3 replicates)", xaxt = "n", ylim = c(0, 1.5 * max(df$WT_mean)))
+legend("top", legend = c("WT", "TRUB1 KO"), fill = c("grey", "forestgreen"), horiz = TRUE, bty = "n")
+
+
+df_long = df %>% tidyr::pivot_longer(cols = c("251113_Rouhanifard_001_WT_01_Slot2-10_1_501_pg_quantity","251113_Rouhanifard_001_WT_02_Slot2-10_1_502_pg_quantity", "251113_Rouhanifard_001_WT_03_Slot2-10_1_503_pg_quantity", "251113_Rouhanifard_001_KO_01_Slot2-11_1_506_pg_quantity", "251113_Rouhanifard_001_KO_02_Slot2-11_1_507_pg_quantity", "251113_Rouhanifard_001_KO_03_Slot2-11_1_508_pg_quantity"),
+                                names_to = "replicate", values_to = "abundance")
+
+df_long$cellLine[grepl("KO", df_long$replicate)] = "KO"
+df_long$cellLine[grepl("WT", df_long$replicate)] = "WT"
+
+
+# add individual replicate points
+points(x = rep(bp[2,], each =3), y = df_long[df_long$cellLine == "KO", ]$abundance, col = "darkgreen")
+points(x=rep(bp[1,], each=3), y= df_long[df_long$cellLine == "WT", ]$abundance, col = "black")
+
+#significance
+for(i in 1:ncol(bp)){
+  # TRUB1 KO bar, row 2
+  star = sig_symbol(df$p.KO[i])
+  if(star != ""){
+    text(x = bp[2, i], y = mean_mat[2, i] + sd_mat[2, i] + 500, labels = star, cex = 1.5, col = "forestgreen")
+  }
+}
+
+# error bars
+arrows(x0 = bp, x1 = bp, y0 = mean_mat - sd_mat, y1 = mean_mat + sd_mat, angle = 90, code = 3, length = 0.03)
+
+#gene labels
+text(x = colMeans(bp), y = -800, cex = 0.7, labels = colnames(mean_mat), xpd = TRUE, srt = 40)
+
+df_long %>%
+    dplyr::select(gene_id, replicate, cellLine, abundance) %>%
+    head(30)
+#dev.off()
+
+```
+
+#trub1 writers (RUN TOP CHUNK AND THEN THIS)
+```{r}
+
+df = df[df$gene_id %in% c("TRUB1", "PUS1", "RPUSD2", "PUS3", "PUS7"),]
+
+#extract limma
+res_ko = topTable(fit2, coef="WT_vs_TRUB1KO", number=Inf)
+df$p.KO = res_ko[df$gene_id, "adj.P.Val"]
+
+df$gene_id = factor(df$gene_id, levels = c("TRUB1", "PUS1", "RPUSD2", "PUS3", "PUS7"))
+df = df[order(df$gene_id, decreasing = FALSE),]
+
+#matrices
+mean_mat = t(as.matrix(df[, c("WT_mean", "KO_mean")]))
+colnames(mean_mat) = df$gene_id
+rownames = c("WT", "TRUB1 KO")
+
+sd_mat = t(as.matrix(df[, c("WT_sd", "KO_sd")]))
+
+
+pdf("psi_writers_abundance_NORMALIZED.pdf")
+par(mar=c(4, 5, 1, 1))
+bp = barplot(mean_mat, beside = TRUE, col = c("grey", "royalblue"), ylab = "Normalized Protein Abundance\n (Mean of n=3 Replicates)", xaxt = "n",
+             ylim = c(0, 1.4 * max(df$WT_mean)))
+legend("top", legend = c("WT HeLa", "TRUB1 KO HeLa"), fill = c("grey", "royalblue"), horiz = TRUE, bty = "n")
+
+df_long = df %>% tidyr::pivot_longer(cols = c("251113_Rouhanifard_001_WT_01_Slot2-10_1_501_pg_quantity","251113_Rouhanifard_001_WT_02_Slot2-10_1_502_pg_quantity", "251113_Rouhanifard_001_WT_03_Slot2-10_1_503_pg_quantity", "251113_Rouhanifard_001_KO_01_Slot2-11_1_506_pg_quantity", "251113_Rouhanifard_001_KO_02_Slot2-11_1_507_pg_quantity", "251113_Rouhanifard_001_KO_03_Slot2-11_1_508_pg_quantity"),
+                                names_to = "replicate", values_to = "abundance")
+
+df_long$cellLine[grepl("KO", df_long$replicate)] = "KO"
+df_long$cellLine[grepl("WT", df_long$replicate)] = "WT"
+
+
+# add individual replicate points
+points(x = rep(bp[2,], each =3), y = df_long[df_long$cellLine == "KO", ]$abundance, col = "darkblue")
+
+points(x=rep(bp[1,], each=3), y= df_long[df_long$cellLine == "WT", ]$abundance, col = "black")
+
+#significance asterisks
+for(i in 1:ncol(bp)){
+  #TRUB1 ko bar
+  star = sig_symbol(df$p.KO[i])
+  if(star!=""){
+    text(x = bp[2, i], y = mean_mat[2,i] + sd_mat[2, i] + 0.00002, labels = star, cex = 1.5, col = "royalblue")
+  }
+}
+
+#error bars
+arrows(x0=bp, x1=bp, y0=mean_mat-sd_mat, y1=mean_mat+sd_mat, angle=90, code=3, length=0.03)
+
+#gene labels
+text(x=colMeans(bp), y=-0.00002, cex = 1, labels=colnames(mean_mat), xpd = TRUE, srt =40)
+
+dev.off()
+
+```
+
+
+# Full proteomics and Differential Expression
+```{r}
+library(enrichR)
+library(readxl)
+library(ggplot2)
+library(tidyr)
+library(dplyr)
+
+df = read_excel("C:/Users/scull/RNA-Mod/251113_Rouhanifard_001-results.proteinpgquantity.xlsx", sheet = "251113_Rouhanifard_001-results.")
+
+
+# handle NA
+for (col in names(df)) {
+  if (is.numeric(df[[col]])) {
+    df[[col]][is.na(df[[col]])] <- 0
+  }
+}
+
+
+# keep only proteins present in all replicates of at least one condition
+ko_cols = c("251113_Rouhanifard_001_KO_01_Slot2-11_1_506_pg_quantity", "251113_Rouhanifard_001_KO_02_Slot2-11_1_507_pg_quantity", "251113_Rouhanifard_001_KO_03_Slot2-11_1_508_pg_quantity")
+wt_cols = c("251113_Rouhanifard_001_WT_01_Slot2-10_1_501_pg_quantity","251113_Rouhanifard_001_WT_02_Slot2-10_1_502_pg_quantity", "251113_Rouhanifard_001_WT_03_Slot2-10_1_503_pg_quantity")
+
+df = df[rowSums(df[, ko_cols] > 0) == 3 | rowSums(df[,wt_cols] > 0) == 3,]
+
+# summary statistics
+df$KO_mean = rowMeans(df[, ko_cols])
+df$WT_mean = rowMeans(df[, wt_cols])    
+
+df$KO_sd = apply(df[, ko_cols], 1, sd)
+df$WT_sd = apply(df[, wt_cols], 1, sd)    
+
+
+#psi sites
+trub1 = read.csv("TRUB1_GUUCN_sites_WT_minus_KO_over20_detailed_NOMOTIF.csv")
+
+other = df[!df$gene_id %in% trub1$Target,]
+sites = df[df$gene_id %in% trub1$Target,]
+
+pdf("HeLa_WT_vs_KO_proteinAbudnance.pdf", width = 10)
+plot(x = log10(other$KO_mean + 1), y = log10(other$WT_mean + 1),
+     ylab= expression(Log[10] ~ ("WT Protein Abundance")), xlab = expression(Log[10] ~ ("TRUB1 KO Protein Abundance")),
+     col = "lightgrey", pch = 20)
+
+points(x = log10(sites$KO_mean), y = log10(sites$WT_mean), col = "forestgreen", pch=20)
+legend("right", legend = c("TRUB1 Site", "Other"), fill = c("forestgreen", "lightgrey"),  bty = "n")
+
+
+
+df$log2FC = log2(df$KO_mean + 1) - log2(df$WT_mean + 1)
+df[order(-abs(df$log2FC)), c("gene_id", "WT_mean", "KO_mean", "log2FC")] 
+
+dev.off()
+
+
+#  Volcano Plot With GO
+df$pval = apply(df, 1, function(row) {
+  ko = as.numeric(row[ko_cols])
+  wt = as.numeric(row[wt_cols])
+  return(t.test(wt, ko)$p.value)
+})
+
+df$Expression = "No Change"
+df$Expression[df$log2FC > log2(1.5) & df$pval < 0.05] = "Upregulated by TRUB1 Knockout"
+df$Expression[df$log2FC < -log2(1.5) & df$pval < 0.05] = "Downregulated by TRUB1 Knockout"
+
+# Get Differentially Expressed Genes
+clusters = list(
+  higherWT = df[df$Expression == "Downregulated by TRUB1 Knockout" ,],
+  higherKO = df[df$Expression == "Upregulated by TRUB1 Knockout",]
+)
+
+# Gene Ontology 
+db = c("GO_Biological_Process_2026")
+results_list = lapply(names(clusters), function(cl){
+  print(cl)
+  if(nrow(clusters[[cl]]) == 0) {
+    print(" EMPTY")
+    return(NULL)
+  } else {
+    res = enrichr(clusters[[cl]]$gene_id, db)[[db]] # run enrichR for the biological process db and extract
+    res$Cluster = cl # name cluster
+    return(res)
+  }
+})
+
+# make df
+results_list = results_list[!sapply(results_list, is.null)]
+results = do.call(rbind, results_list)
+
+results = results %>% 
+  dplyr::mutate(GeneRatio = sapply(strsplit(Overlap, "/"), function(x) as.numeric(x[1]) / as.numeric(x[2])), Term = gsub(" \\(GO:\\d+\\)", "", Term)) %>%
+  dplyr::filter(Adjusted.P.value < 0.05) %>% 
+  dplyr::slice_max(GeneRatio, n=3, by=Cluster, with_ties = FALSE)
+
+# GO annotation function
+add_region_labels = function(plot, terms, sig_colors, geneRatio, x0, y0, hjust = c("left", "right"), vstep = 0.5){
+  # handle left or right justify
+  hjust = match.arg(hjust)
+  adjx = if(hjust == "left") 0 else 1 
+  
+  #handle dot and text positioning
+  for(i in seq_along(terms)){
+    yy = y0 - (i - 1) * vstep
+    dotx = if (hjust == "left") x0 - 0.3 else x0 + 0.3
+    
+    p = p + 
+      annotate("point", x = dotx, y = yy, color = sig_colors[i], size = 4 * geneRatio[i]) +
+      annotate("text", x = x0, y = yy, hjust = adjx, label = terms[i], size = 2) 
+  }
+  
+  return(p)
+}
+
+
+# plot
+p = ggplot(data = df, aes(x = log2FC, y = -log10(pval), col = Expression)) +
+  geom_point() +
+  geom_point(data = df[df$gene_id %in% trub1$Target,], aes(x = log2FC, y = -log10(pval), shape = "TRUB1 Site"), col = "forestgreen") + # use shape aes for legend
+  geom_vline(xintercept = c(-log2(1.5), log2(1.5)), color = "lightgrey", linetype = "dashed") +
+  geom_hline(yintercept = -log10(0.05), color = "lightgrey", linetype = "dashed") +
+  scale_color_manual(values = c("No Change" = "lightgrey", "Upregulated by TRUB1 Knockout" = "skyblue", "Downregulated by TRUB1 Knockout" = "coral")) +
+  labs(color = NULL, shape = NULL, y= expression(-Log[10]~("P Value")), x = expression(Log[2] ~ "Fold Change")) +
+  theme_classic()
+
+# left
+p = add_region_labels(p, results[results$Cluster == "higherWT",]$Term,
+                  c("coral", "red", "firebrick"),
+                  results[results$Cluster == "higherWT",]$GeneRatio,
+                  -11, 8, "left", 0.3)
+
+# right
+p = add_region_labels(p, results[results$Cluster == "higherKO",]$Term,
+                  c("skyblue", "dodgerblue", "royalblue"),
+                  results[results$Cluster == "higherKO",]$GeneRatio,
+                  11, 8, "right", 0.3)
+
+ggsave(plot = p, "volcano_with_GO.pdf", width = 10)
+```
+
+#mRNA export machinery
+```{r}
+library(ggplot2)
+
+gene_order <- c("SRSF3", "ALYREF", "NXF1", "DDX39B",   # maturation
+                "TPR",                                  # nuclear
+                "GLE1", "NUP214", "NUP42")              # remodeling
+plot_df = df %>%
+  mutate(group = case_when(
+    gene_id %in% c("SRSF3", "ALYREF", "NXF1", "DDX39B") ~ "maturation",
+    gene_id == "TPR"                                     ~ "nuclear",
+    gene_id %in% c("GLE1", "NUP214", "NUP42")            ~ "remodeling",
+    TRUE ~ "NONE")) %>%
+  mutate(sig = case_when(
+    pval < 0.05 & log2FC > 0 ~ "Significant +",
+    pval < 0.05 & log2FC < 0 ~ "Significant -",
+    TRUE ~ "NS"
+  )) %>%
+  mutate(sig_ask = case_when(
+    pval < 0.001 ~ "***",
+    pval < 0.01 ~ "**",
+    pval < 0.05 ~ "*",
+    TRUE ~ ""
+  ))
+
+ggplot(plot_df, aes(x = log2FC, y = gene_id, fill = sig)) +
+  geom_col() +
+  facet_grid(group ~ ., scales = "free_y", space = "free_y") +
+  geom_text(aes(label = sig_ask, hjust = ifelse(log2FC > 0, -0.2, 1.2), color = sig), vjust = 0.75, size = 5 ) +
+  scale_fill_manual(values = c("NS" = "grey",
+                               "Significant +" = "forestgreen",
+                               "Significant -" = "firebrick")) +
+  scale_color_manual(values = c("NS" = "grey",
+                               "Significant +" = "forestgreen",
+                               "Significant -" = "firebrick")) +
+ 
+  labs(y = "", fill = "") +
+  xlim(-1, 2.5) +
+  guides(fill = "none", color = "none") + 
+  theme_classic() +
+  theme(strip.text.y = element_blank(),
+        strip.background = element_blank(),
+        panel.spacing.y = unit(1.5, "lines"))   # increase for more space
+
+df[df$gene_id %in% c("TPR", "NXF1", "NUP42"),]
+ggsave("Figure2_stacked_barplot.pdf")
+```
+
+#Cluster Dotplot
+```{r}
+clusters = list(
+  higherWT = df[df$Expression == "Downregulated by TRUB1 Knockout",],
+  higherKO = df[df$Expression == "Upregulated by TRUB1 Knockout",]
+)
+
+#Wrap GO in a function to reuse
+do_GO = function(clusters) {
+  db = c("GO_Biological_Process_2026")
+  results_list = lapply(names(clusters), function(cl){
+    print(cl)
+    if(nrow(clusters[[cl]]) == 0){
+      print("EMPTY")
+      return(NULL)
+    } else {
+      res = enrichr(clusters[[cl]]$gene_id, db)[[db]]
+      res$Cluster = cl
+      return(res)
+    }
+  })
+  
+  # Filter out empty clusters + bind
+  results_list = results_list[!sapply(results_list, is.null)]
+  print(sapply(results_list, names))
+  results = do.call(rbind, results_list)
+  
+  # filter for p value and top terms
+  results = results %>% dplyr::filter(P.value <= 0.05) %>% 
+    mutate(GeneRatio = sapply(strsplit(Overlap, "/"), function(x) as.numeric(x[1]) / as.numeric(x[2])),
+           Term = gsub("\\(GO:\\d+\\)", "", Term)) # %>%
+    slice_max(order_by = GeneRatio, by=Cluster, n=10, with_ties = FALSE)
+  
+  return(results)
+}
+
+results = do_GO(clusters)         
+results[, c("Term", "P.value", "Genes", "Cluster", "GeneRatio")]
+
+# count number of clusters with each term
+results %>% dplyr::count(Term, sort = TRUE)
+
+# cluster dot plot
+ggplot(data = results, aes(x = Cluster, y = Term, size = GeneRatio, color = P.value)) +
+  geom_point() +
+  scale_color_gradient(low = "#D96B67", high = "#457DB5") +
+  scale_x_discrete(labels = c("higherWT" = "Downregulated by TRUB1 Knockout", "higherKO" = "Upregulated by TRUB1 Knockout")) +
+  theme_classic() +
+  theme(panel.border = element_rect(color = "black", fill = NA, linewidth = 0.5),
+        panel.grid.major.y = element_line(color = "grey80"),
+        panel.grid.major.x = element_line(color = "grey80"))
+
+#ggsave("TRUB1figure_enrichr_protein.pdf", width = 10) # protein
+
+```
+
+# transcriptomics vs Proteomics
+```{r}
+transcripts = read_excel("C:\\Users\\scull\\RNA-Mod\\HeLa_expression.xlsx", sheet = "TPM")
+transcripts$log2FC_TPM = log2(transcripts$KO_avg + 1) - log2(transcripts$WT + 1)
+
+df$log2FC = log2(df$KO_mean) - log2(df$WT_mean) # remove pseudocounts
+
+omics = merge(df, transcripts, by.x = "gene_id", by.y = "Gene_id") %>% dplyr::select("gene_id", "log2FC", "log2FC_TPM") %>% dplyr::rename(log2FC_protein = log2FC)
+
+omics$Mod = "Other"
+omics$Mod[omics$gene_id %in% sites$gene_id] = "TRUB1 Site"
+
+# Filter out NA and INF
+omics = omics[omics$log2FC_protein != "Inf" & omics$log2FC_protein != "-Inf" &!is.na(omics$log2FC_protein), ]
+
+ggplot(data = omics, aes(x = log2FC_TPM, y = log2FC_protein, color = Mod, fill = Mod)) +
+  geom_point() +
+  geom_point(data = omics[omics$Mod == "TRUB1 Site",]) + # ensure psi sites stand out
+  scale_color_manual(values = c("Other" = "grey", "TRUB1 Site" = "forestgreen")) +
+  scale_fill_manual(values = c("Other" = "grey", "TRUB1 Site" = "forestgreen")) +
+  labs(y = expression(Log[2]~FC~Protein~Abundance), x = expression(Log[2]~FC~TPM), color = "", fill = "") +
+  geom_abline(slope = 1, intercept = 0, linetype = "dashed") +
+  geom_smooth(data = omics[omics$Mod == "Other",],method = "lm", se = FALSE, linetype = "dashed") +
+  geom_smooth(data = omics[omics$Mod == "TRUB1 Site",],  method = "lm", se = FALSE, linetype = "dashed") +
+  theme_classic()
+
+ggsave("HeLa_proteomics_transcriptomics_scatter.pdf")
+
+#stats
+cor.test(omics$log2FC_TPM, omics$log2FC_protein, method = "spearman")
+```
+
+# Case Study: NUP214
+```{r}
+library(dplyr)
+library(tidyr)
+library(data.table)
+library(ggplot2)
+library(patchwork)
+
+# Mismatch
+modp = fread("Merged_with_P_vals_pbinomfix_20261204.csv")
+modp =  modp[modp$Annotation == "NUP214" & modp$mm.WT - modp$mm.IVT > 10, ] %>%
+  dplyr::mutate(mm.KO = rowMeans(cbind(mm.TRUB1KO_rep1, mm.TRUB1KO_rep2)),
+                KO_sd = apply(cbind(mm.TRUB1KO_rep1, mm.TRUB1KO_rep2), 1, sd),
+                WT_sd = 0) %>%
+  tidyr::pivot_longer(cols = c(mm.WT, mm.KO), names_to = "Line", values_to = "mm") %>%
+  dplyr::mutate(sd   = if_else(Line == "mm.KO", KO_sd, WT_sd)) %>%
+  dplyr::select(-KO_sd, -WT_sd)
+
+p1 = ggplot(data = modp, aes(x = Annotation, y = mm, fill = Line)) +
+  geom_col(position = "dodge") +
+  geom_errorbar(aes(ymin = mm - sd, ymax = mm + sd), width = 0.2, position = position_dodge(0.9)) +
+  scale_fill_manual(values = c("mm.WT" = "grey", "mm.KO" = "forestgreen")) +
+  scale_color_manual(values = c("mm.WT" = "grey", "mm.KO" = "forestgreen")) +
+  geom_text(aes(label = round(mm, 2), color = Line), position = position_dodge(width = 0.9), vjust = -0.5) + 
+  guides(color = "none", fill = "none") +
+  labs(x = "", y = "U-to-C Mismatch %") +
+  theme_classic() +
+  theme(axis.title.x = element_blank(),axis.text.x  = element_blank(),axis.ticks.x = element_blank(), axis.title.y = element_blank())
+
+# TPM
+TPM = transcripts %>% 
+  dplyr::mutate(KO_sd = apply(cbind(KO1, KO2), 1, sd),
+                WT_sd = 0) %>%
+  dplyr::rename(`TRUB1 KO` = KO_avg) %>% pivot_longer(cols = c("WT", "TRUB1 KO"), values_to = "TPM", names_to = "Line") %>%
+  dplyr::mutate(sd   = if_else(Line == "TRUB1 KO", KO_sd, WT_sd)) %>%
+  dplyr::select(-KO_sd, -WT_sd)
+
+TPM = TPM[TPM$Gene_id == "NUP214",]
+
+p2 = ggplot(data = TPM, aes(x = Gene_id, y = TPM, fill = Line)) +
+  geom_col(position = "dodge") +
+  geom_errorbar(aes(ymin = TPM - sd, ymax = TPM + sd), width = 0.2, position = position_dodge(0.9)) +
+  scale_fill_manual(values = c("WT" = "grey", "TRUB1 KO" = "forestgreen")) +
+  scale_color_manual(values = c("WT" = "grey", "TRUB1 KO" = "forestgreen")) +
+  geom_text(aes(label = round(TPM, 1), color = Line), position = position_dodge(width = 0.9), vjust = -0.5) + 
+  guides(color = "none") +
+  labs(x = "", fill = "") +
+  theme_classic() +
+  theme(axis.title.x = element_blank(),axis.text.x  = element_blank(),axis.ticks.x = element_blank(), axis.title.y = element_blank())
+
+#Protein
+
+protein = df %>% 
+  pivot_longer(cols = c("WT_mean", "KO_mean"), values_to = "abundance", names_to = "Line") %>%
+  dplyr::mutate(sd   = if_else(Line == "KO mean", KO_sd, WT_sd)) %>%
+  dplyr::select(-KO_sd, -WT_sd)
+
+protein = protein[which(protein$gene_id == "NUP214"),]
+
+p3 = ggplot(data = protein, aes(x = gene_id, y = abundance, fill = Line)) +
+  geom_col(position = "dodge") +
+  geom_errorbar(aes(ymin = abundance - sd, ymax = abundance + sd), width = 0.2, position = position_dodge(0.9)) +
+  scale_fill_manual(values = c("WT_mean" = "grey", "KO_mean" = "forestgreen")) +
+  scale_color_manual(values = c("WT_mean" = "grey", "KO_mean" = "forestgreen")) +
+  geom_text(aes(label = round(abundance, 1), color = Line), position = position_dodge(width = 0.9), vjust = -0.5) + 
+  guides(color = "none", fill = "none") +
+  labs(x = "", y = "Protein Abundance") +
+  theme_classic() +
+  theme(axis.title.x = element_blank(),axis.text.x  = element_blank(),axis.ticks.x = element_blank(), axis.title.y = element_blank())
+
+p1 + plot_spacer() + p2 + plot_spacer() + p3 + plot_layout(ncol = 5, guides = "collect")
+ggsave("Figure2_NUP214_bar.pdf", width = 9)
+```
+
+# GO TPM
+```{r}
+
+# TRUB1 targets
+#transcripts = transcripts %>% dplyr::rename(gene_id = Gene_id)
+clusters = list(trub1 = transcripts[transcripts$gene_id %in% trub1$Target,],
+                higherWT = transcripts[transcripts$log2FC_TPM < -log2(1.5) & transcripts$gene_id %in% trub1$Target,],
+                higherKO = transcripts[transcripts$log2FC_TPM > log2(1.5)  & transcripts$gene_id %in% trub1$Target,],
+                unchanged = transcripts[abs(transcripts$log2FC_TPM) < log2(1.5) & transcripts$gene_id %in% trub1$Target,])
+
+ target_results = do_GO(clusters) 
+ 
+ ggplot(data = target_results, aes(x = Cluster, y = Term, size = GeneRatio, color = P.value)) +
+  geom_point() +
+  scale_color_gradient(low = "#D96B67", high = "#457DB5") +
+  scale_x_discrete(labels = c("higherWT" = "TRUB1 Targets \nDownregulated \nby TRUB1 Knockout", "higherKO" = "TRUB1 Targets \nUpregulated \nby TRUB1 Knockout",
+                              "unchanged" = "TRUB1 Targets \nUnchanged by \nTRUB1 Knockout", "trub1" = "All TRUB1 Targets")) +
+  theme_classic() +
+  theme(panel.border = element_rect(color = "black", fill = NA, linewidth = 0.5),
+        panel.grid.major.y = element_line(color = "grey80"),
+        panel.grid.major.x = element_line(color = "grey80"))
+
+  ggsave("TRUB1figure_enrichr_TPM_sites.pdf", width = 12)
+
+# Global
+clusters = list(higherWT = transcripts[transcripts$log2FC_TPM < -log2(1.5),],
+                higherKO = transcripts[transcripts$log2FC_TPM > log2(1.5),],
+                unchanged = transcripts[abs(transcripts$log2FC_TPM) < log2(1.5) & transcripts$WT > 0 & transcripts$KO1 > 0 & transcripts$KO2 > 0,])
+
+ global_results = do_GO(clusters) 
+ global_results
+ 
+ ggplot(data = global_results, aes(x = Cluster, y = Term, size = GeneRatio, color = P.value)) +
+  geom_point() +
+  scale_color_gradient(low = "#D96B67", high = "#457DB5") +
+  scale_x_discrete(labels = c("higherWT" = "Downregulated by \nTRUB1 Knockout", "higherKO" = "Upregulated \nby TRUB1 Knockout",
+                              "unchanged" = "Expressed and Unchanged \nby TRUB1 Knockout")) +
+  theme_classic() +
+  theme(panel.border = element_rect(color = "black", fill = NA, linewidth = 0.5),
+        panel.grid.major.y = element_line(color = "grey80"),
+        panel.grid.major.x = element_line(color = "grey80"))
+ 
+ ggsave("TRUB1figure_enrichr_TPM.pdf", width = 12)
+  
+```
+
+# Supplementary Tables
+```{R}
+library(readxl)
+library(openxlsx)
+library(data.table)
+
+#psi sites
+trub1 = fread("Merged_with_P_vals_pbinomfix_20261204.csv") %>%
+  dplyr::mutate(mm.KO = rowMeans(cbind(mm.TRUB1KO_rep1, mm.TRUB1KO_rep2)),
+                WT_minus_KO_Percent = mm.WT - mm.KO, 
+                Occupancy = case_when(
+                                        WT_minus_KO_Percent >=15 & WT_minus_KO_Percent < 40 ~ "15-40",
+                                        WT_minus_KO_Percent > 40 ~ "40+",
+                                        WT_minus_KO_Percent < 0  ~ "Negative"
+                                      ))
+
+wb = createWorkbook()
+addWorksheet(wb, "PSI_low_mid_occupancy")
+writeData(wb, "PSI_low_mid_occupancy", trub1[trub1$Occupancy == "15-40",])
+addWorksheet(wb, "PSI_high_occupancy")
+writeData(wb, "PSI_high_occupancy", trub1[trub1$Occupancy == "40+",])
+addWorksheet(wb, "PSI_negative_occupancy")
+writeData(wb, "PSI_negative_occupancy", trub1[trub1$Occupancy == "Negative",])
+saveWorkbook(wb, "HeLA_PSI_occupancy_table.xlsx", overwrite = TRUE)
+
+
+# Two PSI Lists
+slavov = read.csv("High_Occupancy_TRUB1_CDS_sites.csv")
+
+orthogonal = read.csv("orthogonal.hg38_noPsiSeq.csv") %>%
+  dplyr::filter(CellLine == "HeLa") %>%
+  dplyr::group_by(across(all_of(c("Annotation", "chr", "position")))) %>%
+  dplyr::summarise(
+    BID.seq = any(ortho == "BID.seq"),
+    CeU.seq = any(ortho == "CeU.seq"),
+    PRAISE  = any(ortho == "PRAISE"),
+    RBS.seq = any(ortho == "RBS.seq"),
+    .groups = "drop"
+  )
+
+write.csv(dplyr::inner_join(slavov, orthogonal, by = c("chr", "position", "strand")), "SLAVOV_orthogonally_validated_PSI.csv")
+
+```
+
+#TPM
+```{r}
+library(ggplot2)
+TPM = read_excel("C:/Users/scull/RNA-Mod/HeLa_expression.xlsx", sheet = "TPM")
+TPM = TPM[TPM$WT > 10 & (TPM$KO1 > 10 | TPM$KO2 > 10) & (TPM$KO1 > 0 & TPM$KO2 > 0),]
+
+TPM$Log_WT = log10(TPM$WT + 1)
+TPM$Log_KO = log10(TPM$KO_avg + 1)
+
+# get psi sites
+trub1 = read.csv("C:/Users/scull/RNA-Mod/TRUB1_GUUCN_WT_minus_KO_over20_reads10_IVT5_detailed.csv")
+
+TPM$Site
+TPM$Site[!TPM$Gene_id %in% trub1$Target] = "Other"
+TPM$Site[TPM$Gene_id %in% trub1$Target] = "TRUB1 Site"
+
+ggplot(TPM, aes(x = Log_KO, y = Log_WT)) +
+  geom_point(data=TPM[TPM$Site == "Other",], aes(color = "Other"), alpha = 0.6) +
+  geom_point(data=TPM[TPM$Site == "TRUB1 Site",], aes(color = "TRUB1 Site"), alpha = 0.6) +
+  labs(x = expression(Log[10]~("TRUB1 KO HeLa TPM")), y =expression(Log[10]~("WT HeLa TPM")), color = NULL) +
+  geom_smooth(method=lm, se = FALSE, data = TPM[TPM$Site == "TRUB1 Site",], aes(color = "TRUB1 Site")) +
+  geom_smooth(method=lm, se = FALSE, data = TPM[TPM$Site == "Other",], aes(color = "Other")) +
+  scale_color_manual(values = c("TRUB1 Site" = "darkorange", "Other" = "lightgrey")) +
+  geom_abline(slope=1, intercept=0, color = "black", linetype="dashed") +
+  theme_classic()
+
+ggsave("HeLa_TPM.pdf")
+
+# R squared Values
+psi_model = lm(Log_WT ~ Log_KO, data=TPM[TPM$Gene_id %in% trub1$Target,])
+other_model = lm(Log_WT ~ Log_KO, data=TPM[!TPM$Gene_id %in% trub1$Target,])
+
+print(paste0("PSI R Squared: ", summary(psi_model)$r.squared))
+print(paste0("OTHER R Squared: ", summary(other_model)$r.squared))
+
+```
+
+# Protein Abundance
+```{r}
+library(readxl)
+
+df = read_excel("C:/Users/scull/RNA-Mod/251113_Rouhanifard_001-results.proteinpgquantity.xlsx", sheet = "251113_Rouhanifard_001-results.")
+
+# handle NA
+for (col in names(df)) {
+  if (is.numeric(df[[col]])) {
+    df[[col]][is.na(df[[col]])] <- 0
+  }
+}
+
+# filter for only proteins present in all 3 replicates of one condition
+df = df[(df$`251113_Rouhanifard_001_KO_01_Slot2-11_1_506_pg_quantity` > 0 & df$`251113_Rouhanifard_001_KO_02_Slot2-11_1_507_pg_quantity` > 0 & df$`251113_Rouhanifard_001_KO_03_Slot2-11_1_508_pg_quantity` > 0) | (df$`251113_Rouhanifard_001_WT_01_Slot2-10_1_501_pg_quantity` > 0 & df$`251113_Rouhanifard_001_WT_02_Slot2-10_1_502_pg_quantity` > 0 & df$`251113_Rouhanifard_001_WT_03_Slot2-10_1_503_pg_quantity` > 0),]
+
+# get psi sites
+trub1 = read.csv("C:/Users/scull/RNA-Mod/TRUB1_GUUCN_WT_minus_KO_over20_reads10_IVT5_detailed.csv")
+
+
+df$Site
+df$Site[df$gene_id %in% trub1$Target] = "TRUB1 Site"
+df$Site[!df$gene_id %in% trub1$Target] = "Other"
+
+# summary statistics
+df$KO_mean = rowMeans(df[, c("251113_Rouhanifard_001_KO_01_Slot2-11_1_506_pg_quantity", "251113_Rouhanifard_001_KO_02_Slot2-11_1_507_pg_quantity", "251113_Rouhanifard_001_KO_03_Slot2-11_1_508_pg_quantity")])
+df$WT_mean = rowMeans(df[, c("251113_Rouhanifard_001_WT_01_Slot2-10_1_501_pg_quantity","251113_Rouhanifard_001_WT_02_Slot2-10_1_502_pg_quantity", "251113_Rouhanifard_001_WT_03_Slot2-10_1_503_pg_quantity")])    
+
+df$logWT = log10(df$WT_mean + 1)
+df$logKO = log10(df$KO_mean + 1)
+
+ggplot(df, aes(x =logKO, y = logWT)) +
+  geom_point(data=df[df$Site == "Other",], aes(color = "Other"), alpha = 0.6) +
+  geom_point(data=df[df$Site == "TRUB1 Site",], aes(color = "TRUB1 Site"), alpha = 0.8) +
+  labs(x = expression(Log[10]~("TRUB1 KO HeLa Abudnance")), y =expression(Log[10]~("WT HeLa Abudnance")), color = NULL) +
+  geom_smooth(method=lm, se=FALSE, aes(color = "Other"), data=df[df$Site == "Other",]) +
+  geom_smooth(method=lm, se=FALSE, aes(color = "TRUB1 Site"), data=df[df$Site == "TRUB1 Site",]) +
+  scale_color_manual(values = c("TRUB1 Site" = "darkorange", "Other" = "lightgrey")) +
+  geom_abline(slope=1, intercept=0, color = "black", linetype="dashed") +
+  theme_classic()
+
+ggsave("HeLa_protein_abudnance.pdf")
+
+# R squared values
+psi_model = lm(logWT ~ logKO, data=df[df$Site == "TRUB1 Site",])
+other_model = lm(logWT ~ logKO, data=df[df$Site == "Other",])
+
+print(paste0("PSI R Squared: ", summary(psi_model)$r.squared))
+print(paste0("OTHER R Squared: ", summary(other_model)$r.squared))
+```
+

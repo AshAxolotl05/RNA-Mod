@@ -1,0 +1,526 @@
+
+# AA and Fasta Generation for Slavov
+```{r}
+library(GenomicFeatures)
+library(GenomicRanges)
+library(txdbmaker)
+library(GenomeInfoDb)
+library(Biostrings)
+library(BSgenome.Hsapiens.UCSC.hg38)
+
+ucsc_to_ensembl <- c(
+  "chr1"  = "1",
+  "chr2"  = "2",
+  "chr3"  = "3",
+  "chr4"  = "4",
+  "chr5"  = "5",
+  "chr6"  = "6",
+  "chr7"  = "7",
+  "chr8"  = "8",
+  "chr9"  = "9",
+  "chr10" = "10",
+  "chr11" = "11",
+  "chr12" = "12",
+  "chr13" = "13",
+  "chr14" = "14",
+  "chr15" = "15",
+  "chr16" = "16",
+  "chr17" = "17",
+  "chr18" = "18",
+  "chr19" = "19",
+  "chr20" = "20",
+  "chr21" = "21",
+  "chr22" = "22",
+  "chrX"  = "X",
+  "chrY"  = "Y",
+  "chrM"  = "MT"
+)
+
+refseq_to_ensembl <- c(
+  "NC_000001.11" = "1",
+  "NC_000002.12" = "2",
+  "NC_000003.12" = "3",
+  "NC_000004.12" = "4",
+  "NC_000005.10" = "5",
+  "NC_000006.12" = "6",
+  "NC_000007.14" = "7",
+  "NC_000008.11" = "8",
+  "NC_000009.12" = "9",
+  "NC_000010.11" = "10",
+  "NC_000011.10" = "11",
+  "NC_000012.12" = "12",
+  "NC_000013.11" = "13",
+  "NC_000014.9"  = "14",
+  "NC_000015.10" = "15",
+  "NC_000016.10" = "16",
+  "NC_000017.11" = "17",
+  "NC_000018.10" = "18",
+  "NC_000019.10" = "19",
+  "NC_000020.11" = "20",
+  "NC_000021.9"  = "21",
+  "NC_000022.11" = "22",
+  "NC_000023.11" = "X",
+  "NC_000024.10" = "Y",
+  "NC_012920.1"  = "MT"
+)
+
+
+# Load genome
+genome = BSgenome.Hsapiens.UCSC.hg38
+
+old = seqlevels(genome)
+map = ucsc_to_ensembl
+
+# chromosomes present in both
+common = intersect(old, names(map))
+
+# build new seqlevels
+new_levels = old
+new_levels[old %in% common] = map[old[old %in% common]]
+
+seqlevels(genome) = new_levels
+
+```
+
+# Helper Methods
+```{r}
+
+library(EnsDb.Hsapiens.v86)
+
+edb <- EnsDb.Hsapiens.v86
+
+get_kmer_offset = function(chr, position, strand, genome, kmer){
+  k <- nchar(kmer)
+  minus <- strand == "-"
+  
+  # kmer in RNA/transcript orientation is given; for lookups against the
+  # +strand reference we need the reverse complement when strand == "-"
+  kmer_ref <- if (minus) as.character(reverseComplement(DNAString(kmer))) else kmer
+  
+  # pull a window wide enough to contain the kmer at any offset
+  win_start <- position - (k - 1)
+  win_end   <- position + (k - 1)
+  win_gr <- GRanges(chr, IRanges(win_start, win_end), strand = "*")
+  ref_win <- as.character(getSeq(genome, win_gr))   # plus-strand sequence
+  
+  # try every possible offset of the modified base within the kmer
+  # offset = 0 means kmer starts exactly at `position` (in genome direction)
+  for (offset in 0:(k - 1)) {
+    # genome-direction start of the candidate kmer match
+    cand_start <- if (!minus) position - offset else position - (k - 1 - offset)
+    idx <- cand_start - win_start + 1
+    if (idx < 1 || idx + k - 1 > nchar(ref_win)) next
+    
+    cand_seq <- substr(ref_win, idx, idx + k - 1)
+    if (!minus) {
+      match <- identical(cand_seq, kmer_ref)
+    } else {
+      # compare RC of the plus-strand candidate to the RNA-orientation kmer
+      match <- identical(as.character(reverseComplement(DNAString(cand_seq))), kmer)
+    }
+    
+    if (match) {
+      return(list(offset = offset, kmer_ref = kmer_ref, cand_start = cand_start))
+    }
+  }
+  stop("kmer does not match genome at any offset around position")
+}
+
+
+
+get_cds_by_kmer = function(chr, position, strand, genome, kmer){
+  
+  off <- get_kmer_offset(chr, position, strand, genome, kmer)
+  offset   <- off$offset
+  kmer_ref <- off$kmer_ref
+  k <- nchar(kmer)
+  minus <- strand == "-"
+  
+  pos = GRanges(seqnames = chr, ranges = IRanges(start = position, end = position), strand = strand)
+  tx = transcripts(edb, filter = GRangesFilter(pos))
+  tx = tx[strand(tx) == strand]
+  tx_ids = tx$tx_id
+  
+  cds_list = cdsBy(edb, by = "tx")
+  cds_list = cds_list[names(cds_list) %in% tx_ids]
+  
+  hits = vapply(cds_list, function(gr) any(position >= start(gr) & position <= end(gr)), logical(1))
+  cds_list = cds_list[hits]
+  
+  check <- FALSE
+  for (txid in names(cds_list)) {
+    best_cds <- cds_list[[txid]]
+    cds_exons <- if (!minus) best_cds[order(start(best_cds))]
+                 else        best_cds[order(end(best_cds), decreasing = TRUE)]
+    genome(cds_exons) <- NA_character_
+    cds_seq  <- getSeq(genome, cds_exons)
+    full_cds <- do.call(xscat, as.list(cds_seq))
+    
+    hit <- which(position >= start(cds_exons) & position <= end(cds_exons))
+    if (length(hit) == 0) next
+    hit <- hit[1]
+    
+    cds_before <- sum(Biostrings::width(cds_exons[seq_len(hit - 1)]))
+    base_offset <- if (!minus) position - start(cds_exons[hit]) + 1
+                   else        end(cds_exons[hit]) - position + 1
+    cds_pos_mod <- cds_before + base_offset   # CDS index of the *modified base itself*
+    
+    # window in the CDS that should equal kmer_ref/kmer, using the empirical offset
+    win_start <- cds_pos_mod - offset
+    win_end   <- win_start + k - 1
+    if (win_start < 1 || win_end > length(full_cds)) next
+    
+    local_seq <- as.character(subseq(full_cds, start = win_start, width = k))
+    match <- if (!minus) identical(local_seq, kmer_ref) else identical(local_seq, kmer_ref)
+    # local_seq is extracted from full_cds which is already in transcript (RNA) orientation
+    # for minus-strand transcripts cdsBy + reordering already gives 5'->3', so compare to
+    # the RNA-orientation kmer directly instead of kmer_ref if full_cds is RNA-sense:
+    match <- identical(local_seq, kmer)
+    
+    if (match) {
+      matched_tx <- txid; matched_cds <- cds_exons
+      matched_full <- full_cds; matched_cds_pos <- cds_pos_mod
+      check <- TRUE
+      break
+    }
+  }
+  
+  if (!check) stop("kmer not found at expected offset in CDS for any candidate transcript")
+  
+  cds_pos <- matched_cds_pos
+  codon_index <- floor((cds_pos - 1) / 3) + 1
+  codon <- subseq(matched_full, start = (codon_index - 1) * 3 + 1, width = 3)
+  aa <- Biostrings::GENETIC_CODE[[as.character(codon)]]
+  
+  return(list(
+    full_cds = matched_full,
+    codon_index = codon_index,
+    codon = codon,
+    amino_acid = aa,
+    transcript = matched_tx,
+    cds_position = cds_pos,
+    kmer_offset = offset
+  ))
+}
+
+
+one_codon = list(
+  A = "GCU",
+  R = "CGU",
+  N = "AAU",
+  D = "GAU",
+  C = "UGU",
+  Q = "CAA",
+  E = "GAA",
+  G = "GGU",
+  H = "CAU",
+  I = "AUU",
+  L = "UUA",
+  K = "AAA",
+  M = "AUG",
+  F = "UUU",
+  P = "CCU",
+  S = "UCU",
+  T = "ACU",
+  W = "UGG",
+  Y = "UAU",
+  V = "GUU"
+)
+
+one_codon = lapply(one_codon, FUN = function(x) gsub("U", "T", x))
+
+generate_variants = function(sequence, pos, aa, gene, enzyme){
+  variants = c(as.character(Biostrings::translate(sequence)))
+  start = ((pos-1) * 3) + 1
+  end = pos * 3
+  name = paste0("sp| ", gene,"|psi_", pos)
+  names = c(name)
+  
+  temp = as.character(sequence)
+  for (aa_name in names(one_codon)[names(one_codon) != aa]) {
+    substr(temp, start, end) = one_codon[[aa_name]]
+    translated = Biostrings::translate(DNAString(temp))
+    
+    #handle cleavage enzyme
+    if(enzyme == "trypsin") translated = trypsin_cleave(pos, translated) else translated = lysc_cleave(pos, translated)
+  
+    # keep only peptides 6 - 40 characters
+    if(nchar(translated) >= 6 & nchar(translated) <= 40){
+      print(nchar(translated))
+      variants = c(variants, translated)
+      name = paste0("sp| ", gene, "_variants_", aa_name, "|AA", aa, "|", aa, "_to_", aa_name, "|psi_", pos)
+      names = c(names, name)
+    }
+  }
+  
+  
+  return(list(var = variants,
+              names = names))
+}
+```
+
+
+# For all TRUB1
+```{r}
+library(Biostrings)
+library(IRanges)
+library(GenomicRanges)
+library(GenomicFeatures)
+library(tidyr)
+library(dplyr)
+library(seqinr)
+
+trub1 = read.csv("HeLa/TRUB1_sites_WT_minus_KO_over20_WT_reads_over_10_NOMOTIF.csv") 
+
+multi = dplyr::count(trub1, position) %>% dplyr::filter(n > 1)
+
+# Get the coding sites
+# Assign Region
+txdb = txdbmaker::makeTxDbFromGFF("HeLa/humanAnnotation.gff", format = "gff")
+
+utr5 = unlist(fiveUTRsByTranscript(txdb, use.names = TRUE))
+cds  = unlist(cdsBy(txdb, by = "tx", use.names = TRUE))
+utr3 = unlist(threeUTRsByTranscript(txdb, use.names = TRUE))
+```
+
+# Enzyme Cleave Functions
+```{r}
+#lysC
+
+lysc_cleave = function(codon_pos, sequence){
+  sequence = as.character(sequence)
+  done1 = FALSE
+  done2 = FALSE
+  start = codon_pos
+  stop = codon_pos
+  while(!done1 & !done2){
+    # handle before cleave
+    if(!done1 & start - 1 > 0 & substring(sequence, start-1, start-1) == "K"){
+      done1 = TRUE
+    } else if(!done1 & start-1 == 1){
+      done1 = TRUE
+      start = start - 1
+    } else if (!done1){
+      start = start - 1
+    }
+    
+    # handle after cleave
+    if(!done2 & substring(sequence, stop, stop) == "K"){
+      done2 = TRUE
+    } else if(!done2 & stop + 1 == nchar(sequence)){
+      done2 = TRUE
+      stop = stop + 1
+    } else if (!done2) {
+      stop = stop + 1
+    }
+    
+  }
+  return(substring(sequence, start, stop))
+}
+
+#trypsin
+trypsin_cleave = function(codon_pos, sequence){
+  sequence = as.character(sequence)
+  done1 = FALSE
+  done2 = FALSE
+  start = codon_pos
+  stop = codon_pos
+  while(!done1 & !done2){
+    if(!done1 & start - 1 > 0 & (substring(sequence, start-1, start-1) == "K" | substring(sequence, start-1, start-1) == "R") &  substring(sequence, start, start) != "P"){
+      done1 = TRUE
+    } else if(!done1 & start-1 == 1){
+      done1 = TRUE
+      start = start - 1
+    } else if (!done1){
+      start = start - 1
+    }
+    
+    # handle after cleave
+    if(!done2 & (substring(sequence, stop, stop) == "K" | substring(sequence, stop, stop) == "R") & stop + 1 <= nchar(sequence) 
+       & substring(sequence, stop + 1, stop + 1) != "P"){
+      done2 = TRUE
+    } else if(!done2 & stop + 1 == length(sequence)){
+      done2 = TRUE
+      stop = stop + 1
+    } else if (!done2){
+      stop = stop + 1
+    }
+    
+  }
+  return(substring(sequence, start, stop))
+}
+
+
+```
+
+# Testing
+```{r}
+test = get_cds_by_kmer("1", 10431372, "+", genome, "GTTCA") 
+test$codon_index
+test$cds_position
+test$codon
+
+variants1_lysc = generate_variants(test$full_cds, test$codon_index, test$amino_acid, "CENPS", "lyscC")
+variants1_tryp = generate_variants(test$full_cds, test$codon_index, test$amino_acid, "CENPS", "trypsin")
+
+test2 = get_cds_by_kmer("16", 47311407, "-", genome, "GTTCC") 
+test2$codon_index
+test2$cds_position
+test2$codon
+
+variants2_lysc = generate_variants(test2$full_cds, test2$codon_index, test2$amino_acid, "ITFG1", "lyscC")
+variants2_tryp = generate_variants(test2$full_cds, test2$codon_index, test2$amino_acid, "ITFG1", "trypsin")
+
+
+write.fasta(
+  sequences = as.list(c(variants1_tryp$var, variants2_tryp$var)),
+  names = c( variants1_tryp$names, variants2_tryp$names),
+  file.out = "HeLa/TRUB1_test_protein_variants_trypsin.fasta",      # output file name
+  nbchar = 80
+)
+
+write.fasta(
+  sequences = as.list(c(variants1_lysc$var, variants2_lysc$var)),
+  names = c( variants1_lysc$names, variants2_lysc$names),
+  file.out = "HeLa/TRUB1_test_protein_variants_lyscC.fasta",      # output file name
+  nbchar = 80
+)
+
+```
+
+
+# Get Full FASTA With Amino Acids
+```{r}
+refseq_map <- c(
+  "chr1"="NC_000001.11","chr2"="NC_000002.12","chr3"="NC_000003.12",
+  "chr4"="NC_000004.12","chr5"="NC_000005.10","chr6"="NC_000006.12",
+  "chr7"="NC_000007.14","chr8"="NC_000008.11","chr9"="NC_000009.12",
+  "chr10"="NC_000010.11","chr11"="NC_000011.10","chr12"="NC_000012.12",
+  "chr13"="NC_000013.11","chr14"="NC_000014.9","chr15"="NC_000015.10",
+  "chr16"="NC_000016.10","chr17"="NC_000017.11","chr18"="NC_000018.10",
+  "chr19"="NC_000019.10","chr20"="NC_000020.11","chr21"="NC_000021.9",
+  "chr22"="NC_000022.11","chrX"="NC_000023.11","chrY"="NC_000024.10",
+  "chrM"="NC_012920.1"
+)
+
+
+#annotate a sites data frame with region (does any isoform overlap with cds)
+assign_region = function(sites, utr5, cds, utr3, refseq_map) {
+  sitesGR = GRanges(seqnames = sites$chr,
+                      ranges = IRanges(start = sites$position, width = 1),
+                      strand = sites$strand)
+  seqlevels(sitesGR) <- refseq_map[seqlevels(sitesGR)]
+  
+  sites$region <- "other"
+  sites$region[overlapsAny(sitesGR, utr5, ignore.strand = FALSE)] <- "5'UTR"
+  sites$region[overlapsAny(sitesGR, cds,  ignore.strand = FALSE)] <- "CDS"
+  sites$region[overlapsAny(sitesGR, utr3, ignore.strand = FALSE)] <- "3'UTR"
+
+  sites
+}
+
+trub1 = assign_region(trub1, utr5, cds, utr3, refseq_map)
+trub1 = trub1[trub1$region == "CDS",]
+write.csv(trub1, "HeLa/High_Occupancy_TRUB1_CDS_sites.csv", row.names = FALSE)
+
+# Main Loop
+sequences_t = c()
+row_names_t = c()
+
+sequences_l = c()
+row_names_l= c()
+
+for(i in 1:nrow(trub1)){
+  temp = trub1[i, ]
+  transcript = tryCatch(
+    {
+    # print(as.character(temp$chr))
+    # print(temp$position)
+    # print(gsub("U", "T", temp$Kmer))
+    # print(temp$strand)
+    get_cds_by_kmer(as.character(gsub("chr", "", temp$chr)), temp$position, temp$strand, genome, gsub("U", "T", temp$kmer))
+  },
+  error = function(e){
+    if (grepl("kmer not found at expected offset in CDS for any candidate transcript", e$message)) {
+        print(temp$Kmer)
+        return(NULL)
+    } else {
+      stop(e$message)
+    }
+  }
+  )
+  
+  if(is.null(transcript)){
+    next
+  }
+  
+  # print(grepl(transcript$codon, gsub("U", "T", temp$Kmer)))
+  # print(Biostrings::translate(transcript$full_cds))
+  
+  lysc = generate_variants(transcript$full_cds, transcript$codon_index, transcript$amino_acid, temp$Target, "lyscC")
+  tryp = generate_variants(transcript$full_cds, transcript$codon_index, transcript$amino_acid, temp$Target, "trypsin")
+
+
+  # add all 20 variants to the vector
+  sequences_t = c(sequences_t, tryp$var)
+  sequences_l = c(sequences_l, lysc$var)
+  
+  # add corresponding names
+  row_names_t = c(row_names_t, tryp$names)
+  row_names_l = c(row_names_l, lysc$names)
+}
+
+# Output Files
+write.fasta(
+  sequences = as.list(sequences_t),  # list of sequences
+  names = row_names_t,                 # sequence names
+  file.out = "HeLa/TRUB1_site_variants_trypsin.fasta",      # output file name
+  nbchar = 80
+)
+
+write.fasta(
+  sequences = as.list(sequences_l),  # list of sequences
+  names = row_names_l,                 # sequence names
+  file.out = "HeLa/TRUB1_site_variants_lyscC.fasta",      # output file name
+  nbchar = 80
+)
+
+
+```
+
+# for Priyanka
+```{r}
+df = data.frame(gene = c("CENPS", "ZNF664", "GTF3C6", "H2AZ2"),
+  chr= c("chr1", "chr12", "chr6", "chr7"),
+  position    = c(10431372, 124012694, 110967668, 44835564),
+  kmer    = c("GTTCA", "GTTCG", "GTTCA", "GTTGG"),
+  strand = c("+", "+", "+", "-")
+)
+
+
+for(i in 1:nrow(df)){
+  temp = df[i,]
+  transcript = tryCatch(
+    { get_cds_by_kmer(as.character(gsub("chr", "", temp$chr)), temp$position, temp$strand, genome, temp$kmer)},
+  error = function(e){
+    if (grepl("kmer not found at expected offset in CDS for any candidate transcript", e$message)) {
+        print(temp$kmer)
+        return(NULL)
+    } else {
+      stop(e$message)
+    }
+  }
+  )
+  
+  if(is.null(transcript)){
+    next
+  }
+  print(transcript$full_cds)
+  print(grepl(transcript$codon, temp$kmer))
+  
+  cat(temp$gene, ": position " , transcript$cds_position, "\n", file = "positions.txt", append = "TRUE")
+  
+}
+
+```
+
