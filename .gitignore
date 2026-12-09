@@ -1,0 +1,10 @@
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+A549/DUS1L_merged_pvals_all.csv
+A549/DUS2_merged_pvals_all.csv
+Yeast/human_genomic.fasta
+A549/GTF_MANE_refseq.gtf
+HeLa/Merged_with_P_vals_pbinomfix_20261204.csv
+EOF
