@@ -1,0 +1,100 @@
+---
+title: "getCodons_new"
+output: html_document
+date: "2026-12-01"
+---
+
+```{R}
+library(dplyr)
+library(txdbmaker)
+library(GenomicFeatures)
+
+txdb = makeTxDbFromGFF("A549/GTF_MANE_refseq.gtf")
+exons = exonsBy(txdb, by = "tx", use.names = TRUE)
+tx_len = transcriptLengths(txdb, with.cds_len=TRUE, with.utr5_len=TRUE, with.utr3_len=TRUE) 
+
+#PSI
+#df = read.csv("A549/A549_psi.csv")
+
+#DHU
+D1_sites = read.csv("A549/DHU_sites_noOrthConfirmed_U-all_manuallyCurated_with_otherKO_DUS1L.csv", header=TRUE) %>% dplyr::select(Annotation, chr, position, strand, kmer)
+D2_sites = read.csv("A549/DHU_sites_noOrthConfirmed_U-all_manuallyCurated_with_otherKO_DUS2.csv", header=TRUE) %>% dplyr::select(Annotation, chr, position,	strand,	kmer)
+
+df = rbind(D1_sites, D2_sites)
+
+#outfile = "A549/PSI_cdsutr_base_aa_new.csv"
+outfile = "A549/DHU_cdsutr_base_aa_new.csv"
+
+GR = GRanges(seqnames = df$chr, ranges = IRanges(start = df$position, width = 1), strand = df$strand)
+mcols(GR)$Annotation = df$Annotation
+mcols(GR)$genomic_position = df$position
+mcols(GR)$chr = df$chr
+
+map = mapToTranscripts(GR, exons)
+
+# Gets everything into transcript orientation (handles +/- strand automatically)
+tx_sites = as.data.frame(map) %>%
+  dplyr::mutate(site       = xHits,
+                Annotation = GR$Annotation[xHits],
+                tx_name    = as.character(seqnames),
+                tx_pos     = start,
+                position   = GR$genomic_position[xHits],
+                chr        = GR$chr[xHits]) %>%
+  dplyr::left_join(tx_len, by = "tx_name") %>%
+  dplyr::filter(gene_id == Annotation) %>% # keep only transcripts for the given gene 
+  dplyr::select(Annotation, chr, position, tx_name, tx_pos, tx_len, utr5_len, cds_len, utr3_len)
+
+# Codon Position
+tx_sites$cds_start = tx_sites$utr5_len + 1
+tx_sites$base = (tx_sites$tx_pos - tx_sites$cds_start) %% 3 
+
+tx_sites = tx_sites %>% dplyr::mutate(base = case_when(base == 0 ~ "First base",
+                                                       base == 1 ~ "Second base",
+                                                       base == 2 ~ "Third base"))
+
+# Start/ Stop Codon
+tx_sites$cds_end = tx_sites$utr5_len + tx_sites$cds_len
+tx_sites$start = dplyr::between(tx_sites$tx_pos - tx_sites$cds_start, 0, 2)
+tx_sites$stop   = dplyr::between(tx_sites$cds_end - tx_sites$tx_pos, 0, 2)
+
+codons = merge(tx_sites, df, by = c("Annotation", "chr", "position")) %>% 
+  dplyr:: mutate(codon_type = case_when(start ~ "Start codon",
+                                        stop ~ "Stop codon",
+                                        TRUE ~ base),
+                 codon = case_when(base == "First base" ~ substr(kmer, 3, 5),
+                                  base == "Second base" ~ substr(kmer, 2, 4),
+                                  base == "Third base" ~ substr(kmer, 1, 3))) %>%
+  dplyr::select(Annotation, chr, position, strand, kmer, codon_type, base, codon, tx_pos, utr5_len, cds_len)
+
+# Restrict to only codons in CDS
+codons = codons[which(codons$tx_pos > codons$utr5_len & codons$tx_pos <= codons$utr5_len + codons$cds_len), ]
+
+# Amino Acid Computation
+codon_to_amino_acid <- c(
+  "TTT" = "F", "TTC" = "F", "TTA" = "L", "TTG" = "L",
+  "CTT" = "L", "CTC" = "L", "CTA" = "L", "CTG" = "L",
+  "ATT" = "I", "ATC" = "I", "ATA" = "I", "ATG" = "M",
+  "GTT" = "V", "GTC" = "V", "GTA" = "V", "GTG" = "V",
+  "TCT" = "S", "TCC" = "S", "TCA" = "S", "TCG" = "S",
+  "CCT" = "P", "CCC" = "P", "CCA" = "P", "CCG" = "P",
+  "ACT" = "T", "ACC" = "T", "ACA" = "T", "ACG" = "T",
+  "GCT" = "A", "GCC" = "A", "GCA" = "A", "GCG" = "A",
+  "TAT" = "Y", "TAC" = "Y", "TAA" = "*", "TAG" = "*",
+  "CAT" = "H", "CAC" = "H", "CAA" = "Q", "CAG" = "Q",
+  "AAT" = "N", "AAC" = "N", "AAA" = "K", "AAG" = "K",
+  "GAT" = "D", "GAC" = "D", "GAA" = "E", "GAG" = "E",
+  "TGT" = "C", "TGC" = "C", "TGA" = "*", "TGG" = "W",
+  "CGT" = "R", "CGC" = "R", "CGA" = "R", "CGG" = "R",
+  "AGT" = "S", "AGC" = "S", "AGA" = "R", "AGG" = "R",
+  "GGT" = "G", "GGC" = "G", "GGA" = "G", "GGG" = "G")
+
+codons$amino_acid = unname(codon_to_amino_acid[codons$codon])
+codons$amino_acid[is.na(codons$amino_acid)] = "Unknown"
+
+
+codons[codons$codon %in% c("ATG", "TAA", "TAG", "TGA") | codons$codon_type == "Stop codon",]
+dplyr::count(codons, codon_type)
+dplyr::count(codons, codon)
+write.csv(codons, outfile, row.names = FALSE)
+
+```

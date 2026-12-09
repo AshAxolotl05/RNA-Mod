@@ -1,0 +1,20 @@
+* text=auto
+
+*.csv    text eol=lf
+*.tsv    text eol=lf
+*.txt    text eol=lf
+*.Rmd    text eol=lf
+*.rmd    text eol=lf
+*.py     text eol=lf
+*.R      text eol=lf
+*.r      text eol=lf
+*.sh     text eol=lf
+
+*.xlsx   binary
+*.png    binary
+*.jpg    binary
+*.jpeg   binary
+*.pdf    binary
+*.gz     binary
+*.zip    binary
+EOF

@@ -1,0 +1,389 @@
+---
+title: "Figure 3"
+---
+
+# Proteomics Data setup
+```{r}
+library(readxl)
+library(dplyr)
+
+df = read_excel("A549/Rouhanifard_C188_pivot.xlsx", sheet = "Rouhanifard_C188")
+
+df = dplyr::rename(df, WT_rep1 = `260217_Rouhanifard_S02a_Slot1-2_1_780`, WT_rep2 = `260217_Rouhanifard_S02b_Slot1-2_1_781`,
+            DUS1LKO_rep1 = `260217_Rouhanifard_S03a_Slot1-3_1_783`, DUS1LKO_rep2 = `260217_Rouhanifard_S03b_Slot1-3_1_784`, 
+            DUS2KO_rep1 = `260217_Rouhanifard_S01a_Slot1-1_1_777`, DUS2KO_rep2 = `260217_Rouhanifard_S01b_Slot1-1_1_778`)
+
+# handle NA
+for (col in names(df)) {
+  if (is.numeric(df[[col]])) {
+    df[[col]][is.na(df[[col]])] <- 0
+  }
+}
+
+df[!grepl("HUMAN", df$`Protein Name`) &
+          ((df$WT_rep1 > 0 & df$WT_rep2 > 0) | (df$DUS1LKO_rep1 > 0 & df$DUS1LKO_rep2 > 0) |(df$DUS2KO_rep1 > 0 & df$DUS2KO_rep2 > 0)),]
+
+df = df[grepl("HUMAN", df$`Protein Name`) &
+           ((df$WT_rep1 > 0 & df$WT_rep2 > 0) | (df$DUS1LKO_rep1 > 0 & df$DUS1LKO_rep2 > 0) |(df$DUS2KO_rep1 > 0 & df$DUS2KO_rep2 > 0)),]
+
+#  MEAN
+df$WT_mean = rowMeans(cbind(df$WT_rep1, df$WT_rep2))
+df$DUS1L_KO_mean  = rowMeans(cbind(df$DUS1LKO_rep1, df$DUS1LKO_rep2))
+df$DUS2_KO_mean  = rowMeans(cbind(df$DUS2KO_rep1, df$DUS2KO_rep2))
+
+
+# add logs
+df$WT_log = log2(df$WT_mean + 1)
+df$Dus2_log = log2(df$DUS2_KO_mean + 1)
+df$DUS1L_log = log2(df$DUS1L_KO_mean + 1)
+
+# Load in dus` and dus2 sites
+df1 = read.csv("A549/DHU_sites_noOrthConfirmed_U-all_manuallyCurated_with_otherKO_DUS1L.csv") # list of DUS1 sites
+df2 = read.csv("A549/DHU_sites_noOrthConfirmed_U-all_manuallyCurated_with_otherKO_DUS2.csv") #list of dus2 sites
+
+
+# Load in psi Sites
+psi = read.csv("A549/A549_psi.csv")
+
+# color DHU sites by cell line
+d1sites = df[df$`Gene ID` %in% df1$Annotation & !df$`Gene ID` %in% df2$Annotation,]
+d2sites = df[df$`Gene ID` %in% df2$Annotation & !df$`Gene ID` %in% df1$Annotation ,]
+nosites = df[!df$`Gene ID` %in% df2$Annotation & !df$`Gene ID` %in% df1$Annotation ,]
+both = df[df$`Gene ID` %in% df1$Annotation & df$`Gene ID` %in% df2$Annotation,]
+
+# Get OFF CENTER GENES
+off_center = df[abs(df$Dus2_log - df$WT_log) > log2(1.5) | abs(df$DUS1L_log - df$WT_log) > log2(1.5),]
+off_center_sites = off_center[off_center$`Gene ID` %in% df2$Annotation | off_center$`Gene ID` %in% df1$Annotation, ]
+
+# Supplementary Table 3.1
+df = df %>% dplyr::select(-`Protein Name`, -`Protein Group Name`, -`Protein Accession`, -`Protein Description`, -`WT avg`, -`Dus2_KO avg`, -`Dus1L_KO avg`) %>%
+  dplyr::mutate(site = case_when(`Gene ID` %in% both$`Gene ID` ~ "BOTH DUS1L and DUS2 Site",
+                                 `Gene ID` %in% d1sites$`Gene ID` ~ "DUS1L Site",
+                                 `Gene ID` %in% d2sites$`Gene ID` ~ "DUS2 Site",
+                                 TRUE ~ "Other")) %>%
+  dplyr::relocate(WT_rep1, WT_rep2, DUS1LKO_rep1, DUS1LKO_rep2, .after = `Gene ID`)
+
+write.csv(df, "A549/Supplementary_3.1_proteomics.csv", row.names = FALSE)
+```
+
+# GO All genes every cluster (enrichR)
+```{r}
+library(ggplot2)
+library(tidyr)
+library(enrichR)
+library(stringr)
+
+# make clusters
+clusters = list(
+  upper = off_center[abs(off_center$Dus2_log - off_center$WT_log) < log2(1.5) & off_center$DUS1L_log - off_center$WT_log > log2(1.5),],
+  top_right = off_center[off_center$Dus2_log - off_center$WT_log > log2(1.5) & off_center$DUS1L_log - off_center$WT_log > log2(1.5),],
+  top_left = off_center[off_center$Dus2_log - off_center$WT_log < -log2(1.5) & off_center$DUS1L_log - off_center$WT_log > log2(1.5),],
+  lower = off_center[abs(off_center$Dus2_log - off_center$WT_log) < log2(1.5) & off_center$DUS1L_log - off_center$WT_log < -log2(1.5),],
+  bottom_left = off_center[off_center$Dus2_log - off_center$WT_log < -log2(1.5) & off_center$DUS1L_log - off_center$WT_log< -log2(1.5),],
+  bottom_right = off_center[off_center$Dus2_log - off_center$WT_log > log2(1.5) & off_center$DUS1L_log - off_center$WT_log < -log2(1.5),],
+  right = off_center[off_center$Dus2_log - off_center$WT_log > log2(1.5) & abs(off_center$DUS1L_log - off_center$WT_log) < log2(1.5),],
+  left = off_center[off_center$Dus2_log - off_center$WT_log < -log2(1.5) & abs(off_center$DUS1L_log - off_center$WT_log) < log2(1.5),],
+  center = df[abs(df$Dus2_log - df$WT_log) < log2(1.5) & abs(df$DUS1L_log - df$WT_log) < log2(1.5),]
+)
+
+db = c("GO_Biological_Process_2026")
+
+# enrichR for clusters with genes
+results_list = lapply(names(clusters), function(cl) {
+  print(cl)
+  if(nrow(clusters[[cl]]) == 0){
+    print("empty")
+    return(NULL)
+} else {
+    res = enrichr(clusters[[cl]]$`Gene ID`, db)[[db]]
+    res$Cluster = cl
+    return(res)
+}
+})
+
+#filter out NULLS and make df
+results_list = results_list[!sapply(results_list, is.null)]
+results = bind_rows(results_list)
+
+results = results %>%
+  dplyr::filter(Adjusted.P.value < 0.05) %>%
+  mutate(
+    GeneRatio = sapply(strsplit(Overlap, "/"), function(x) as.numeric(x[1]) / as.numeric(x[2])),
+    Term = str_wrap(gsub(" \\(GO:\\d+\\)", "", Term), 30)
+  )
+
+# count number of clusters with each term
+results %>% dplyr::count(Term, sort = TRUE) 
+
+results = results[results$Adjusted.P.value < 0.05,] %>% arrange(desc(-log10(Adjusted.P.value))) %>% slice_max(-log10(Adjusted.P.value), by = Cluster, n = 4, with_ties = FALSE) 
+
+results[, c("Term", "Adjusted.P.value", "GeneRatio", "Cluster")]
+print(paste0("Min GeneRatio: ", min(results$GeneRatio)))
+print(paste0("Max GeneRatio ", max(results$GeneRatio)))
+```
+
+# GO Dotplot
+```{r}
+ggplot(results, aes(x = Cluster, y = Term, size = GeneRatio, color = Adjusted.P.value)) +
+  geom_point() +
+  scale_color_gradient(low = "#D96B67", high = "#457DB5") +
+  scale_x_discrete(labels = c("top_right" = "Top Right", "left" = "Left", "center" = "Center", "right" = "Right", "bottom_left" = "Bottom Left", "lower" = "Bottom",
+                              "bottom_right" = "Bottom Right", "top_left" = "Top Left")) +
+  theme_classic() +
+  theme(panel.border = element_rect(color = "black", fill = NA, linewidth = 0.5),
+        panel.grid.major.y = element_line(color = "grey80"),
+        panel.grid.major.x = element_line(color = "grey80"))
+            
+
+ggsave('A549/A549_protein_dotplot.pdf', width = 10, height = 12)
+
+
+```
+
+# PANEL A: Protein Plot
+```{r}
+library(plotrix)
+
+pdf("A549/Figure3_protein_panelA.pdf", width = 10)
+par(mar = c(5, 4, 3, 3), cex.axis=0.7, cex.lab=0.7)
+
+# add no site
+plot(nosites$Dus2_log - nosites$WT_log, nosites$DUS1L_log - nosites$WT_log, pch = 20, #can't take log of diff bc then anytime KO is > WT, log is NA
+     col = "grey",
+     xlab = expression(Log[2]~"(DUS2 KO / WT)"~Protein~Abundance),
+     ylab = expression(Log[2]~"(DUS1L KO / WT)"~Protein~Abundance)) # subtraction of 2 logs of same base same as log of division
+
+
+legend("topleft",legend = c("DUS1L D-sites", "DUS2 D-site", "Other", "DUS1L and DUS2 D-site"),
+       fill = c( "green2", "#56BCF9","grey", "purple"), cex = 0.7, bty = "n")
+
+
+#dus2 sites
+points(d2sites$Dus2_log - d2sites$WT_log, d2sites$DUS1L_log - d2sites$WT_log, pch = 20, col = "#56BCF9") 
+
+#Both
+points(both$Dus2_log - both$WT_log, both$DUS1L_log - both$WT_log, pch = 20, col = 'purple')
+
+#dus1 sites
+points(d1sites$Dus2_log - d1sites$WT_log, d1sites$DUS1L_log - d1sites$WT_log, pch = 20, col = 'green2')
+
+lab = d2sites[abs(d2sites$DUS1L_log - d2sites$WT_log) > 2 | abs(d2sites$Dus2_log - d2sites$WT_log) > 2 | d2sites$`Gene ID` == "CPS1", ]
+lab2 = both[abs(both$DUS1L_log - both$WT_log) > 2 | abs(both$Dus2_log - both$WT_log) > 2 | both$`Gene ID` == "CPS1", ]
+
+ # gene labels
+ thigmophobe.labels(x = lab$Dus2_log -  lab$WT_log, y = lab$DUS1L_log - lab$WT_log, labels = lab$`Gene ID`, cex = 0.75)
+ thigmophobe.labels(x = lab2$Dus2_log -  lab2$WT_log, y = lab2$DUS1L_log - lab2$WT_log, labels = lab2$`Gene ID`, cex = 0.75)
+
+
+#lines for off center
+abline(h = log2(1.5), col = "black", lty = "dashed")
+abline(h = -log2(1.5), col = "black", lty = "dashed")
+abline(v = log2(1.5), col = "black", lty = "dashed")
+abline(v = -log2(1.5), col = "black", lty = "dashed")
+
+dev.off()
+
+# Count Upper VS Lower
+UPPER_red = df[df$DUS1L_log - df$WT_log > log2(1.5),]
+LOWER_blue = df[df$DUS1L_log - df$WT_log < -log2(1.5),]
+
+
+```
+
+# PANEL B and C: TPM vs Protein
+```{r}
+library(ggplot2)
+library(ggrepel)
+library(patchwork)
+
+TPM = read.csv("A549/A549_DHU_KOs.csv")
+
+# Means
+TPM$DUS1L_KO_mean = rowMeans(TPM[, c("DUS1L_KO_1.TPM", "DUS1L_KO_2.TPM")])
+TPM$DUS2_KO_mean = rowMeans(TPM[, c("DUS2_KO_1.TPM", "DUS2_KO_2.TPM")])
+
+TPM$DUS1L_log_TPM = log2(TPM$DUS1L_KO_mean + 1)
+TPM$DUS2_log_TPM = log2(TPM$DUS2_KO_mean + 1)
+TPM$WT_log_TPM = log2(TPM$WT.TPM + 1)
+
+comp = merge(TPM, df, by.x = "Gene.Name", by.y = "Gene ID") %>% dplyr::select(Gene.Name, WT_log, DUS1L_log, Dus2_log, WT_log_TPM, DUS1L_log_TPM, DUS2_log_TPM)
+comp = comp %>% group_by(Gene.Name) %>% summarise(across(contains("_log"), ~ median(.x, na.rm = TRUE)))
+
+# label by site type
+comp$site = "Other"
+comp$site[comp$Gene.Name %in% df1$Annotation & !comp$Gene.Name %in% df2$Annotation] = "DUS1L D Site (only)"
+comp$site[!comp$Gene.Name %in% df1$Annotation & comp$Gene.Name %in% df2$Annotation] = "DUS2 D Site (only)"
+comp$site[comp$Gene.Name %in% df1$Annotation & comp$Gene.Name %in% df2$Annotation] = "DUS1L and DUS2 D Site"
+
+comp$site = factor(comp$site, levels = c("Other","DUS2 D Site (only)", "DUS1L and DUS2 D Site", "DUS1L D Site (only)"))
+comp = comp[order(comp$site),]
+
+peak_bounds <- function(x, frac = 0.1, adjust = 1) {
+  x <- x[is.finite(x)]
+  d <- density(x, adjust = adjust, n = 2048)
+  above <- d$y >= frac * max(d$y)
+  m <- which.max(d$y)
+  lo <- m; while (lo > 1 && above[lo - 1]) lo <- lo - 1
+  hi <- m; while (hi < length(d$y) && above[hi + 1]) hi <- hi + 1
+  c(d$x[lo], d$x[hi])
+}
+
+prot1 = peak_bounds(comp$DUS1L_log - comp$WT_log, frac = 0.01)
+prot2 = peak_bounds(comp$Dus2_log  - comp$WT_log, frac = 0.01)
+
+rna1 = peak_bounds(comp$DUS1L_log_TPM - comp$WT_log_TPM, frac = 0.01)
+rna2 = peak_bounds(comp$DUS2_log_TPM  - comp$WT_log_TPM, frac = 0.01)
+
+  
+
+# DUS1L KO Plot
+p1 = ggplot(data = comp, aes(x = DUS1L_log_TPM - WT_log_TPM, y = DUS1L_log - WT_log, color = site)) +
+  scale_color_manual(values = c("Other" = "grey","DUS1L D Site (only)" = 'green2', "DUS2 D Site (only)" = "#56BCF9","DUS1L and DUS2 D Site" = "purple")) +
+  geom_abline(slope = 1, intercept = 0, color = "darkgrey", linetype = "dashed") +
+  geom_point() +
+  geom_vline(xintercept = c(rna1[1], rna1[2]), color = "coral", linetype = "dashed") +
+  geom_hline(yintercept = c(prot1[1], prot1[2]), color = "coral", linetype = "dashed") +
+  ylim(-8, 7) + 
+  geom_text_repel(data = comp[comp$site != "Other" & (comp$DUS1L_log - comp$WT_log < -3 | abs(comp$DUS1L_log_TPM - comp$WT_log_TPM) > 3),],
+                  aes(label = Gene.Name, max.overlaps = 1), color = "black") +
+  labs(x = expression(Log[2] ~ "(RNA DUS1L KO / WT)" ~(TPM)), y = expression(Log[2] ~ "(DUS1L KO / WT)" ~(Protein~Abundance)), color = "") +
+  theme_classic() +
+  theme(legend.position = "none")
+
+# frequency / kde
+k1x = ggplot(data = comp, aes(x = DUS1L_log_TPM - WT_log_TPM)) +
+  geom_density(aes(y = after_stat(density)), fill = "grey",  color = "darkgrey") +
+  coord_cartesian(xlim = c(-8, 7)) +
+  labs(y = "Density") + 
+  theme_classic() +
+  theme(axis.title.x = element_blank(), axis.text.x = element_blank(), axis.ticks.x = element_blank(), axis.line.x = element_blank())
+
+k1y = ggplot(data = comp, aes(y = DUS1L_log - WT_log)) +
+  geom_density(aes(x = after_stat(density)), fill = "grey", color = "darkgrey") +
+  coord_cartesian(ylim = c(-8, 8)) +
+  labs(x = "Density") + 
+  theme_classic() +
+  theme(axis.title.y = element_blank(), axis.text.y = element_blank(), axis.ticks.y = element_blank(), axis.line.y = element_blank())
+
+# DUS2 KO Plot
+p2 = ggplot(data = comp, aes(x = DUS2_log_TPM - WT_log_TPM, y = Dus2_log - WT_log, color = site)) +
+  scale_color_manual(values = c("Other" = "grey","DUS1L D Site (only)" = 'green2', "DUS2 D Site (only)" = "#56BCF9","DUS1L and DUS2 D Site" = "purple")) +
+  geom_abline(slope = 1, intercept = 0, color = "darkgrey", linetype = "dashed") +
+  geom_point() +
+  geom_vline(xintercept = c(rna2[1], rna2[2]), color = "coral", linetype = "dashed") +
+  geom_hline(yintercept = c(prot2[1], prot2[2]), color = "coral", linetype = "dashed") +
+  geom_text_repel(data = comp[comp$site != "Other" & 
+                                (abs(comp$DUS2_log_TPM - comp$WT_log_TPM)  > 3 | abs(comp$Dus2_log - comp$WT_log) > 3) | (comp$Gene.Name %in% c("IL6ST", "MFGE8")),],
+                  aes(label = Gene.Name, max.overlaps = 1), color = "black") +
+  ylim(-8, 7) + 
+  labs(x = expression(Log[2] ~ "(RNA DUS2 KO / WT)" ~(TPM)), y = expression(Log[2] ~ "(DUS2 KO / WT)" ~(Protein~Abundance)), color = "") +
+  theme_classic()
+
+
+# frequency / kde
+k2x = ggplot(data = comp, aes(x = DUS2_log_TPM - WT_log_TPM)) +
+  geom_density(aes(y = after_stat(density)), fill = "grey",  color = "darkgrey") +
+  coord_cartesian(xlim = c(-8, 7)) +
+  labs(y = "Density") + 
+  theme_classic() +
+  theme(axis.title.x = element_blank(), axis.text.x = element_blank(), axis.ticks.x = element_blank(), axis.line.x = element_blank())
+
+k2y = ggplot(data = comp, aes(y = Dus2_log - WT_log)) +
+  geom_density(aes(x = after_stat(density)), fill = "grey", color = "darkgrey") +
+  coord_cartesian(ylim = c(-8, 8)) +
+  labs(x = "Density") + 
+  theme_classic() +
+  theme(axis.title.y = element_blank(), axis.text.y = element_blank(), axis.ticks.y = element_blank(), axis.line.y = element_blank())
+
+
+# ASSEMBLE
+left = (k1x + plot_spacer() + p1 + k1y) + plot_layout(ncol = 2, widths = c(4, 1), heights = c(1, 4))
+right = (k2x + plot_spacer() + p2 + k2y) + plot_layout(ncol = 2, widths = c(4, 1), heights = c(1, 4))
+
+left | right + plot_layout(guides = "collect", widths = c(3, 1)) & theme(legend.position = "right")
+
+ggsave("A549/Figure3_TPM_protein_KDE.pdf", width = 22, height = 8)
+
+# Supplementary Table 3.2
+
+```
+
+
+Fraction of genes inside Box
+```{r}
+inside = function(x, y, bx, by){return(x >= bx[1] & x <= bx[2] & y >= by[1] & y <= by[2])}
+
+comp$d1inside = inside(comp$DUS1L_log_TPM - comp$WT_log_TPM, comp$DUS1L_log - comp$WT_log, rna1, prot1)   # DUS1L panel DUS Sites
+comp$d2inside = inside(comp$DUS2_log_TPM - comp$WT_log_TPM, comp$Dus2_log - comp$WT_log, rna2, prot2)   # DUS2 panel DUS Sites
+
+# Only DHU sites
+compDHU = comp[comp$site != "Other",] 
+dplyr::count(compDHU, d1inside)
+dplyr::count(compDHU, d2inside)
+
+# T test
+compOther = comp[comp$site == "Other",] 
+t.test(compOther$DUS1L_log_TPM - compOther$WT_log_TPM, compDHU$DUS1L_log_TPM - compDHU$WT_log_TPM) # DUS1L KO
+t.test(compOther$DUS1L_log - compOther$WT_log, compDHU$DUS1L_log - compDHU$WT_log)
+
+t.test(compOther$DUS2_log_TPM - compOther$WT_log_TPM, compDHU$DUS2_log_TPM - compDHU$WT_log_TPM) # DUS2 KO
+t.test(compOther$Dus2_log - compOther$WT_log, compDHU$Dus2_log - compDHU$WT_log)
+
+```
+
+Random Chance Modeling - Shuffled Label Permutation Test Of Genes Inside Box
+```{r}
+# Shuffled Label permutation test
+perm_test = function(col1, col2, title) {
+  set.seed(1)
+  B   = 10000
+  n   = nrow(compDHU)
+  obs = sum(col1)
+  
+  null = replicate(B, sum(col2[sample(length(col2), n)])) # get null distrtibution
+  
+  print(title)
+  print(paste0("expected inside by chance: ", mean(null)))                          # expected number inside by chance
+  print(paste0("p value enriched inside: ", (sum(null >= obs) + 1) / (B + 1)))    # enriched inside
+  print(paste0("p value depleted inside: ", (sum(null <= obs) + 1) / (B + 1)))    # depleted inside
+  2 * min((sum(null >= obs) + 1) / (B + 1),
+          (sum(null <= obs) + 1) / (B + 1))   # two-sided (capped at 1 in practice)
+  
+  
+  hist(null, breaks = 30, main = title, xlab = "Number of D site Containing Genes Inside Box")
+  abline(v = obs, col = "red")
+  text(x = obs + 3, y = 800, label = "Observed Number\n of Genes", cex = 0.8)
+
+}
+
+perm_test(compDHU$d1inside, comp$d1inside, "DUS1L Plot Simulated Distribution")
+perm_test(compDHU$d2inside, comp$d2inside,"DUS2 Plot Simulated Distribution")
+```
+
+```{r}
+# Shuffled Label permutation test
+perm_test_outside = function(col1, col2, title) {
+  set.seed(1)
+  B   = 10000
+  n   = nrow(compDHU)
+  obs = sum(!col1)
+  
+  null = replicate(B, sum(!col2[sample(length(col2), n)])) # get null distrtibution
+  
+  print(title)
+  print(paste0("expected outside by chance: ", mean(null)))                          # expected number inside by chance
+  print(paste0("p value enriched outside: ", (sum(null >= obs) + 1) / (B + 1)))    # enriched inside
+  print(paste0("p value depleted outside: ", (sum(null <= obs) + 1) / (B + 1)))    # depleted inside
+  2 * min((sum(null >= obs) + 1) / (B + 1),
+          (sum(null <= obs) + 1) / (B + 1))   # two-sided (capped at 1 in practice)
+  
+  hist(null, breaks = 30, main = title, xlab = "Number of D site Containing Genes Outside Box")
+  abline(v = obs, col = "red")
+  text(x = obs - 3, y = 800, label = "Observed Number\n of Genes", cex = 0.8)
+
+}
+
+perm_test_outside(compDHU$d1inside, comp$d1inside, "DUS1L Plot Simulated Distribution")
+perm_test_outside(compDHU$d2inside, comp$d2inside,"DUS2 Plot Simulated Distribution")
+
+```

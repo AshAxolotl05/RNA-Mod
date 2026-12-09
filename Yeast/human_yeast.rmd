@@ -1,0 +1,426 @@
+---
+title: "Psi Conservation in Humans and Yeast"
+output: html_notebook
+---
+
+```{r}
+library(orthogene)
+library(readxl)
+library(dplyr)
+
+dfs = list(
+  hela = read_excel("Yeast/SupplementaryTableS6.xlsx", sheet = "HeLa"),
+  A549 = read_excel("Yeast/SupplementaryTableS6.xlsx", sheet = "A549"),
+  Jurkat =  read_excel("Yeast/SupplementaryTableS6.xlsx", sheet = "Jurkat"),
+  SHSY5Y =  read_excel("Yeast/SupplementaryTableS6.xlsx", sheet = "SHSY5Y"),
+  NTERA =  read_excel("Yeast/SupplementaryTableS6.xlsx", sheet = "NTERA"),
+  HepG2 = read_excel("Yeast/SupplementaryTableS6.xlsx", sheet = "HepG2")
+)
+
+cell = c("HeLa", "A549", "Jurkat", "SHSY5Y", "NTERA", "HepG2")
+
+dfs = Map(function(df, lines) {
+  df$Line = lines 
+  return(df)
+  }, dfs, cell)
+
+panHuman = Reduce(rbind, dfs)
+panHuman = panHuman[panHuman$mm.DirectMINUSmm.IVT >= 20,]
+
+
+#gprofiler method calls on Ensembl Comapara
+h.orthologs = orthogene::convert_orthologs(gene_df = panHuman[!duplicated(panHuman$Annotation.x),],
+                                           gene_input = "Annotation.x",
+                                           gene_output = "columns",
+                                           input_species = "human",
+                                           output_species = "yeast",
+                                           non121_strategy = "keep_both_species",
+                                           method = "gprofiler")
+
+row.names(h.orthologs) = NULL
+h.orthologs = h.orthologs %>% dplyr::rename(Human.Gene = input_gene, Yeast.Gene = ortholog_gene) %>% dplyr::select(-time)
+
+yeast = read_excel("Yeast/41467_2026_71654_MOESM6_ESM.xlsx", sheet = "Supp_fig8b_endo")
+yeast # 6200
+yeast = yeast[yeast$mm.DirectMINUSmm.IVT_merged >= 15,]
+
+# from https://genome.ucsc.edu/cgi-bin/hgTables sgdToName
+map_y = read.csv("Yeast/yeastname.csv")
+
+yeast$Annotation[is.na(yeast$Annotation)] = map_y$value[match(yeast$Systermatic.name, map_y$X.name)]
+yeast # 48 after  >= 15 delta mm% filter
+
+y.orthologs = orthogene::convert_orthologs(gene_df = yeast[!duplicated(yeast$Annotation),],
+                                           gene_input = "Annotation",
+                                           gene_output = "columns",
+                                           input_species = "yeast",
+                                           output_species = "human",
+                                           non121_strategy =  "keep_both_species",
+                                           method = "gprofiler")
+
+row.names(y.orthologs) = NULL
+y.orthologs = y.orthologs %>% dplyr::rename(Human.Gene = ortholog_gene, Yeast.Gene = input_gene) %>% dplyr::select(-time)
+
+orthologs = dplyr::union(h.orthologs, y.orthologs)
+
+orthologs$human.psi = FALSE
+orthologs$yeast.psi = FALSE
+orthologs$human.psi[orthologs$Human.Gene %in% panHuman$Annotation.x] = TRUE
+orthologs$yeast.psi[orthologs$Yeast.Gene %in% yeast$Annotation] = TRUE
+
+
+orthologs
+
+orthSites = orthologs[orthologs$human.psi==TRUE & orthologs$yeast.psi==TRUE, ] # 48 yeast sites with >= 15 delta mm% -> 15 have orthologs with psi
+orthSites
+write.csv(orthSites, "Yeast/yeastHuman_genes_with_psi_in_both.csv")
+
+
+panHuman = dplyr::rename(panHuman, Human.Gene = Annotation.x)
+panHuman = panHuman[panHuman$Human.Gene %in% orthSites$Human.Gene, c("Human.Gene", "chr", "position", "kmer", "mm.DirectMINUSmm.IVT")]
+
+yeast = dplyr::rename(yeast, Yeast.Gene = Annotation)
+
+# format
+h.orthSites = merge(panHuman, orthologs, by = "Human.Gene") # all human psi sites and their yeast gene ortholog
+h.orthSites$species = "HUMAN"
+h.orthSites$strand = "*"
+h.orthSites = dplyr::rename(h.orthSites, Gene = Human.Gene, Ortholog = Yeast.Gene, Ortholog_has_psi = yeast.psi)
+
+
+y.orthSites = merge(yeast, orthologs, by = "Yeast.Gene") # all yeast psi sites and their human gene ortholog
+y.orthSites$species = "YEAST"
+y.orthSites = dplyr::rename(y.orthSites, Gene = Yeast.Gene, Ortholog = Human.Gene, mm.DirectMINUSmm.IVT = mm.DirectMINUSmm.IVT_merged, 
+                            Ortholog_has_psi = human.psi)
+
+head(h.orthSites)
+# merge into master spreadsheet
+h.orthSites = h.orthSites[, c("Gene", "chr", "position", "strand", "kmer", "mm.DirectMINUSmm.IVT", "species", "Ortholog", "Ortholog_has_psi")]
+y.orthSites = y.orthSites[, c("Gene", "chr", "position", "strand", "kmer", "mm.DirectMINUSmm.IVT", "species", "Ortholog", "Ortholog_has_psi")]
+
+master = rbind(h.orthSites, y.orthSites)
+
+write.csv(master, "Yeast/psiSites_with_orthologs.csv")
+tail(master, n = 20)
+
+```
+
+# sequence homology setup
+```{r}
+library(Biostrings)
+library(parallel)
+library(pwalign)
+library(GenomicFeatures)
+library(rtracklayer)
+library(dplyr)
+
+# fasta from https://genome.ucsc.edu/cgi-bin/hgTables 
+human_set = readDNAStringSet("human_genomic.fasta") # knownGene filtered for knownCanonical, all upper case
+yeast_set = readDNAStringSet("yeast_genomic.fasta") # sgdGene, all upper case
+
+names(human_set) = vapply(names(human_set), FUN = function(x){sub(" .*", "", sub(".*_ENST", "ENST", x))}, FUN.VALUE = character(1))
+names(yeast_set) = vapply(names(yeast_set), FUN = function(x){sub(" .*", "", sub(".*_Y", "Y", x))}, FUN.VALUE = character(1))
+
+tx_h = names(human_set)
+
+# from https://genome.ucsc.edu/cgi-bin/hgTables kgxref
+map_h = read.csv("humannames.csv")
+
+# from https://genome.ucsc.edu/cgi-bin/hgTables sgdToName
+map_y = read.csv("Yeast/yeastname.csv")
+
+names(human_set) = map_h$geneSymbol[match(names(human_set), map_h$X.kgID)]
+names(yeast_set) = map_y$value[match(names(yeast_set), map_y$X.name)]
+
+# match genes to orthologs to check everything was assigned correctly
+orth = read.csv("Yeast/yeastHuman_genes_with_psi_in_both.csv")
+
+# rename any rows in orth using yeast systematic name
+orth$Yeast.Gene = vapply(orth$Yeast.Gene, FUN = function(x) {ifelse(x %in% map_y$X.name, map_y$value[match(x, map_y$X.name)], x)}, FUN.VALUE = character(1))
+
+df_h = dplyr::inner_join(map_h, orth, by = c("geneSymbol" = "Human.Gene")) %>% dplyr::rename(Yeast.ortholog = Yeast.Gene, Human.Gene = geneSymbol) %>% dplyr::distinct(Human.Gene,Yeast.ortholog)
+df_y = dplyr::inner_join(map_y, orth, by = c("value" = "Yeast.Gene")) %>% dplyr::rename(Human.ortholog = Human.Gene, Yeast.Gene = value) %>% 
+  dplyr::distinct(Yeast.Gene, Human.ortholog)
+
+# All should be equal
+df_h
+df_y
+nrow(orth)
+
+# Trim genomic sets down to only ortholog genes
+human_set = human_set[names(human_set) %in% orth$Human.Gene]
+yeast_set = yeast_set[names(yeast_set) %in% orth$Yeast.Gene]
+```
+
+# Genomic Sequence Homology
+```{r}
+# align by ortholog gene
+sub = nucleotideSubstitutionMatrix(match =2, mismatch=-1, baseOnly=TRUE) 
+align_ortholog = function(h_gene, y_gene) {
+  aln = tryCatch(
+      {
+        pwalign::pairwiseAlignment(
+          human_set[[h_gene]],
+          yeast_set[[y_gene]],
+          substitutionMatrix = sub,
+          gapOpening = 10,
+          gapExtension = 0.5,
+          type = "overlap"
+        )
+      },
+      error = function(e) {
+        missing = ifelse(is.null(human_set[[h_gene]]), h_gene, y_gene)
+        cat(missing, " not found")
+        return(NULL)
+      }
+    )
+  
+  if (is.null(aln)) {
+      results = data.frame(human_gene = h_gene, yeast_gene = y_gene, pid = NA, score = NA)
+  } else {
+      results = data.frame(human_gene = h_gene, yeast_gene = y_gene, pid = pwalign::pid(aln), score = pwalign::score(aln))
+  }
+      
+  return(results)
+}
+
+
+#parralelism (we don't need this anymore now that we turned our brains on but it's good that I learned how to do it)
+ncores = detectCores() - 1 # leave one for OS
+cl = makeCluster(ncores)
+on.exit(stopCluster(cl))
+
+# send packages to cluster workers up front
+clusterEvalQ(cl, library(Biostrings, pwalign))
+clusterExport(cl, c("human_set", "yeast_set", "orth", "sub", "align_ortholog"))
+
+results = clusterMap(cl, align_ortholog, orth$Human.Gene, orth$Yeast.Gene)
+final_df = do.call(rbind, results)
+rownames(final_df) = NULL
+
+#rank
+all_results = final_df %>% dplyr::rename(Human.Gene = human_gene, Yeast.Gene = yeast_gene)
+all_results = merge(all_results, panHuman, by="Human.Gene") %>%
+  dplyr::rename(Human.site.chr = chr, Human.site.position = position, Human.site.kmer = kmer, `Human.site.mm%` = mm.DirectMINUSmm.IVT)
+all_results = merge(all_results, yeast, by="Yeast.Gene") %>% 
+  dplyr::rename(Yeast.site.chr = chr, Yeast.site.position = position, Yeast.site.kmer = kmer, `Yeast.site.mm%` = mm.DirectMINUSmm.IVT_merged, Yeast.site.strand = strand)
+all_results = all_results[order(all_results$pid, decreasing=TRUE),]
+
+final_df
+all_results
+
+
+write.csv(all_results, "Yeast/full_pairwise_matrix.csv", row.names = FALSE)
+
+```
+
+
+
+Assign psi site position
+```{r}
+library(txdbmaker)
+library(GenomicFeatures)
+
+map_h_canon = map_h[map_h$X.kgID %in% tx_h,] # restrict to known canonical, should be one per gene
+
+# make txdb
+txdb_h = makeTxDbFromUCSC(genome = "hg38",    tablename = "knownGene") #ensembl
+txdb_y = makeTxDbFromUCSC(genome = "sacCer3", tablename = "ensGene")
+
+# define cds, UTF5 and UTR 3
+UTR5_h = fiveUTRsByTranscript(txdb_h, use.names = TRUE)
+UTR3_h = threeUTRsByTranscript(txdb_h, use.names = TRUE)
+CDS_h = cdsBy(txdb_h, by = "tx", use.names = TRUE)
+INTRON_h = intronsByTranscript(txdb_h, use.names = TRUE)
+
+UTR5_y = fiveUTRsByTranscript(txdb_y, use.names = TRUE)
+UTR3_y = threeUTRsByTranscript(txdb_y, use.names = TRUE)
+CDS_y = cdsBy(txdb_y, by = "tx", use.names = TRUE)
+INTRON_y = intronsByTranscript(txdb_y, use.names = TRUE)
+
+# function for assigning regions
+assign_region = function(sitesdf, utr5_h, utr3_h, cds_h, intron_h, utr5_y, utr3_y, cds_y, intron_y){
+  
+  # Flattens GRangesList to Granges
+  as_flat = function(x){
+    if (is(x, "GRangesList")) {
+      tx = rep(names(x), lengths(x))
+      x  = unlist(x, use.names = FALSE)
+      mcols(x)[["tx_name"]] = tx
+    }
+    x
+  }
+  
+    # Logical vector: does each site overlap a region from ITS OWN transcript?
+  in_region = function(gr, tx, regions, ignore.strand){
+      regions = as_flat(regions)
+      hits = findOverlaps(gr, regions, ignore.strand = ignore.strand)
+      same_tx = tx[queryHits(hits)] == mcols(regions)[["tx_name"]][subjectHits(hits)]
+      same_tx[is.na(same_tx)] = FALSE
+      seq_along(gr) %in% queryHits(hits)[same_tx]
+  }
+
+  # human (overlapping representative transcript from knownCanonical is important)
+  gr = GRanges(seqnames = sitesdf$Human.site.chr, ranges = IRanges(start = sitesdf$Human.site.position, width = 1), strand  = "*") # no strand info in panHuman
+  tx = map_h_canon$X.kgID[match(sitesdf$Human.Gene, map_h$geneSymbol)] # use 1_to_1 table
+
+  sitesdf$Human.region = NA
+  sitesdf$Human.region[in_region(gr, tx, cds_h,  TRUE)] = "CDS"
+  sitesdf$Human.region[in_region(gr, tx, utr5_h, TRUE)] = "5' UTR"
+  sitesdf$Human.region[in_region(gr, tx, utr3_h, TRUE)] = "3' UTR"
+  sitesdf$Human.region[in_region(gr, tx, intron_h, TRUE)] = "INTRON"
+  
+  #yeast (alternative slicing very rare)
+  gr = GRanges(seqnames = sitesdf$Yeast.site.chr,ranges = IRanges(start = sitesdf$Yeast.site.position, width = 1), strand = sitesdf$Yeast.site.strand)
+
+  sitesdf$Yeast.region = NA
+  sitesdf$Human.region[overlapsAny(gr, intron_y)] = "INTRON"
+  sitesdf$Yeast.region[overlapsAny(gr, utr3_y)] = "3' UTR"
+  sitesdf$Yeast.region[overlapsAny(gr,utr5_y)] = "5' UTR"
+    sitesdf$Yeast.region[overlapsAny(gr,cds_y)] = "CDS"
+    
+  print(table(sitesdf$Human.region, useNA="always"))
+  print(table(sitesdf$Yeast.region, useNA="always"))
+  
+  return(sitesdf)
+}
+
+# add psi site regions to both dfs
+genomic = read.csv("Yeast/full_pairwise_matrix.csv")
+
+genomic = assign_region(genomic, UTR5_h, UTR3_h, CDS_h, INTRON_h, UTR5_y, UTR3_y, CDS_y, INTRON_y) %>% dplyr::filter(!is.na(Human.region) & !is.na(Yeast.region))
+genomic
+
+write.csv(genomic, "Yeast/genomic_sequence_homology_annotation.csv")
+```
+
+# pick out top sites
+```{r}
+library(openxlsx)
+fullRNA = read.csv("Yeast/fullmRNA_sequence_homology_annotation.csv")
+           
+# filter and rank to find the top canidate sites based on region in transcript
+find_canidates_region = function(df){
+  df = df %>% dplyr::filter(Human.region == Yeast.region) %>% # keep only transcripts in the same region 
+    dplyr::select(Human.Gene, Yeast.Gene, pid, score, Human.region, Yeast.region) # remove txdb ids  + other columns
+  df = df[order(df$pid, decreasing=TRUE),]
+  df$X = NULL
+  return(df)
+}
+
+byregion = find_canidates_region(fullRNA)
+
+# everything ends up only in the cds when filtered for same region
+
+# add site info back in to get all sites removed during isoform filtering + since both end up as the same list used only one df
+fullRNA_region = merge(fullRNA_region, panHuman, by="Human.Gene") %>% dplyr::rename(Human.site.chr = chr, Human.site.position = position, Human.site.kmer = kmer, `Human.site.mm%` = mm.DirectMINUSmm.IVT)
+fullRNA_region = merge(fullRNA_region, yeast, by="Yeast.Gene") %>% dplyr::rename(Yeast.site.chr = chr, Yeast.site.position = position, Yeast.site.kmer = kmer, `Yeast.site.mm%` = mm.DirectMINUSmm.IVT_merged, Yeast.site.strand = strand)
+
+fullRNA_region = fullRNA_region[order(fullRNA_region$pid, decreasing=TRUE),]  %>% # ensure order
+  dplyr::select(-type, -Systermatic.name, -TPM, -score) # filter out unneeded columns
+
+fullRNA_region
+
+fullRNA_region = tryCatch({dplyr::filter(fullRNA_region, !is.na(Human.region) & !is.na(Yeast.region))
+                          fullRNA_region = fullRNA_region[fullRNA_region$Human.region == fullRNA_region$Yeast.region,]
+                          fullRNA_region = fullRNA_region[order(fullRNA_region$`Yeast.site.mm%`, fullRNA_region$pid, decreasing = TRUE), ]
+                          
+                          },
+                     error = function(e) {
+                       if(conditionMessage(e) == "'seqnames' must have the length of the object to construct (1) or length 1") {
+                         print("Empty List of Sites")
+                         return(data.frame())
+                       } else {
+                         stop(conditionMessage(e))
+                       }
+                     })
+fullRNA_region
+
+
+wb = createWorkbook()
+addWorksheet(wb, "regionHomology")
+writeData(wb, "regionHomology", fullRNA_region)
+```
+
+```{r}
+library(openxlsx)
+
+same_motif = function(human, yeast) {
+  human = gsub("T", "U", human)
+  yeast = substring(yeast, 3, 7)
+  
+  unuar_h = grepl("^U[AGUC]UA[AG]$", human) #start U [A or G or U or C] UA [A or G] END
+  unuar_y = grepl("^U[AGUC]UA[AG]$", yeast)
+  
+  guucn_h = grepl("^GUUC[AGUC]$", human) # start GUUC [A or G or U or C] END
+  guucn_y = grepl("^GUUC[AGUC]$", yeast)
+  
+  result = (unuar_h & unuar_y) | (guucn_h & guucn_y) | (human == yeast)
+  return(result)
+}
+
+# filter and rank to find the top canidate sites based on motif similarity HAS LOWER PID THRESHOLD
+find_canidates_motif = function(df){
+  df = df[same_motif(df$Human.site.kmer, df$Yeast.site.kmer),] # look for sites with same motif
+  df = df %>% dplyr::filter(pid >= 40) %>% # keep only pid >= 40%
+    dplyr::slice_max(pid, n=1, by= c(Human.site.position, Yeast.site.position), with_ties=FALSE) %>% # handle isoforms
+    dplyr::select(Human.Gene, Yeast.Gene, Human.region, Yeast.region, pid, score) # remove txdb ids  + other columns
+  df = df[order(df$pid, decreasing=TRUE),]
+  df$X = NULL
+  return(df)
+}
+
+fullRNA_motif = find_canidates_motif(fullRNA)
+cds_motif = find_canidates_motif(cds)
+
+# add site info back in to get all sites removed during isoform filtering + since both end up as the same list used only one df
+fullRNA_motif = merge(fullRNA_motif, panHuman, by="Human.Gene") %>% dplyr::rename(Human.site.chr = chr, Human.site.position = position, Human.site.kmer = kmer, `Human.site.mm%` = mm.DirectMINUSmm.IVT)
+
+fullRNA_motif = merge(fullRNA_motif, yeast, by="Yeast.Gene") %>% dplyr::rename(Yeast.site.chr = chr, Yeast.site.position = position, Yeast.site.kmer = kmer, `Yeast.site.mm%` = mm.DirectMINUSmm.IVT_merged, Yeast.site.strand = strand)
+
+fullRNA_motif = fullRNA_motif[order(fullRNA_motif$pid, decreasing=TRUE),]  %>% # ensure order
+  dplyr::select(-type, -Systermatic.name, -TPM, -score) # filter out unneeded columns
+
+print(paste0("FUll RNA unique human psi sites: ", length(unique(fullRNA_motif$Human.site.position))))
+print(paste0("FUll RNA unique yeast psi sites: ",length(unique(fullRNA_motif$Yeast.site.position))))
+
+head(fullRNA_motif, n =30)
+
+# add region info back in since pairs mismatch 
+fullRNA_motif = tryCatch({dplyr::filter(fullRNA_motif, !is.na(Human.region) & !is.na(Yeast.region))},
+                         error = function(e){
+                           if(conditionMessage(e) == "'seqnames' must have the length of the object to construct (1) or length 1") {
+                             print("Empty List of Sites")
+                             return(data.frame())
+                           } else {
+                             stop(conditionMessage(e))
+                           }
+                         })
+
+
+print(paste0("Full RNA motif # of pairs: ", nrow(fullRNA_motif)))
+
+addWorksheet(wb, "motif_fullRNA_Homology_pid40")
+writeData(wb, "motif_fullRNA_Homology_pid40", fullRNA_motif)
+saveWorkbook(wb, "Yeast/Candidate_yeast_human_psi_pairs.xlsx", overwrite = TRUE)
+```
+
+#scoring
+```{r}
+library(readxl)
+#score = same region + human occupancy + yeast occupancy + transcript sequence homology + orthologous gene
+
+# no ortholog or same region check since that was handled through filtering
+scoring = function(df) {
+   df$score = df$`Human.site.mm%` / 100 + df$`Yeast.site.mm%` / 100 + df$pid / 100 
+  return(df)
+}
+
+canidates = read_excel("C:/Users/scull/RNA-Mod/Candidate_yeast_human_psi_pairs.xlsx", sheet = "regionHomology_pid40")
+canidates = scoring(canidates) 
+canidates = canidates[order(canidates$score, decreasing = TRUE),]
+head(canidates, n = 15)
+
+write.csv(canidates, "Yeast/Candidate_yeast_human_psi_pairs.csv")
+
+```
