@@ -11,11 +11,11 @@ library(data.table)
 site_cols = c("Annotation", "chr", "position", "strand", "kmer")
 
 #MAKE DHU df
-d1 = fread("A549/DHU_sites_noOrthConfirmed_U-all_manuallyCurated_with_otherKO_DUS1L.csv") %>% 
+d1 = fread("DHU_sites_noOrthConfirmed_U-all_manuallyCurated_with_otherKO_DUS1L.csv") %>% 
   dplyr::filter(mmWTminusKO > 10 & mm.IVT < 10 & N_reads_WT > 10 & (N_reads_DUS1LKO_rep1 > 10 | N_reads_DUS1LKO_rep2 > 10)) %>%
   dplyr::select(all_of(site_cols), mm.IVT, mm.WT, mm.DUS1LKO_rep1, mm.DUS1LKO_rep2, N_reads_WT, N_reads_DUS1LKO_rep1, N_reads_DUS1LKO_rep2, mm.DUS2KO_rep1, mm.DUS2KO_rep2, N_reads_DUS2KO_rep1, N_reads_DUS2KO_rep2) 
 
-d2 = fread("A549/DHU_sites_noOrthConfirmed_U-all_manuallyCurated_with_otherKO_DUS2.csv") %>% 
+d2 = fread("DHU_sites_noOrthConfirmed_U-all_manuallyCurated_with_otherKO_DUS2.csv") %>% 
   dplyr::filter(mmWTminusKO > 10 & mm.IVT < 10 & N_reads_WT > 10 & (N_reads_DUS2KO_rep1 > 10 | N_reads_DUS2KO_rep2 > 10)) %>%
   dplyr::select(all_of(site_cols), mm.IVT, mm.WT, mm.DUS1LKO_rep1, mm.DUS1LKO_rep2, N_reads_WT, N_reads_DUS1LKO_rep1, N_reads_DUS1LKO_rep2, mm.DUS2KO_rep1, mm.DUS2KO_rep2, N_reads_DUS2KO_rep1, N_reads_DUS2KO_rep2)
 
@@ -28,7 +28,7 @@ UtoC = function(Ccol, Tcol){
 }
 
 # filter psis before adding in other KO columns for speed + file size
- psi1 = fread("A549/DUS1L_merged_pvals_all.csv") %>%
+ psi1 = fread("DUS1L_merged_pvals_all.csv") %>%
   dplyr::select(all_of(site_cols), N_reads_WT, T_WT, C_WT, T_IVT, C_IVT,
                 N_reads_DUS1LKO_rep1, T_DUS1LKO_rep1, C_DUS1LKO_rep1,
                 N_reads_DUS1LKO_rep2, T_DUS1LKO_rep2, C_DUS1LKO_rep2) %>%
@@ -39,7 +39,7 @@ UtoC = function(Ccol, Tcol){
   dplyr::filter(mm.WT - mm.IVT > 10 &  mm.IVT < 10 & N_reads_WT > 10 & (N_reads_DUS1LKO_rep1 > 10 | N_reads_DUS1LKO_rep2 > 10), !position %in% dhu$position)
 
 
-psi2 = fread("A549/DUS2_merged_pvals_all.csv") %>%
+psi2 = fread("DUS2_merged_pvals_all.csv") %>%
   dplyr::select(all_of(site_cols), N_reads_WT, T_WT, C_WT, T_IVT, C_IVT,
                 N_reads_DUS2KO_rep1, T_DUS2KO_rep1, C_DUS2KO_rep1,
                 N_reads_DUS2KO_rep2, T_DUS2KO_rep2, C_DUS2KO_rep2) %>%
@@ -58,7 +58,7 @@ psi = distinct(dplyr::inner_join(psi1, psi2, by = c(site_cols, "mm.IVT", "mm.WT"
 psi #1964 #distinct(psi, chr, position) = 1811 unique sites
 dhu # 780 #34 shared d1 + d2 sites, 738 unique d2 sites, 39 unique d1 sites 
 
-write.csv(psi, "A549/A549_psi.csv")
+write.csv(psi, "A549_psi.csv")
 ```
 
 # Additional Psi Filters
@@ -82,26 +82,6 @@ all_orthogonal = dplyr::full_join(orthogonal, HeLa[, c("Annotation", "chr", "pos
   dplyr::mutate(across(c(BID.seq, CeU.seq, PRAISE, RBS.seq, TRUB1KO), ~ tidyr::replace_na(.x, FALSE)))
 
 write.csv(all_orthogonal, "psi_orthogonal_confirmed.csv")
-
-# Separate psis
-psi1_filtered = psi1 %>%
-  dplyr::left_join(orthogonal, by = c("Annotation", "chr", "position")) %>%
-  dplyr::left_join(HeLa[, c("Annotation", "chr", "position", "TRUB1KO")], by = c("Annotation", "chr", "position")) %>%
-  dplyr::mutate(across(c(BID.seq, CeU.seq, PRAISE, RBS.seq, TRUB1KO), ~ tidyr::replace_na(.x, FALSE))) %>%
-  dplyr::filter(BID.seq | CeU.seq |PRAISE | RBS.seq | TRUB1KO)
-
-psi2_filtered = psi2 %>%
-  dplyr::left_join(orthogonal, by = c("Annotation", "chr", "position")) %>%
-  dplyr::left_join(HeLa[, c("Annotation", "chr", "position", "TRUB1KO")], by = c("Annotation", "chr", "position")) %>%
-  dplyr::mutate(across(c(BID.seq, CeU.seq, PRAISE, RBS.seq, TRUB1KO), ~ tidyr::replace_na(.x, FALSE))) %>%
-  dplyr::filter(BID.seq | CeU.seq |PRAISE | RBS.seq | TRUB1KO)
-
-write.csv(psi1_filtered, "A549/dus1L_SNR_psi_filtered.csv")
-write.csv(psi2_filtered, "A549/dus2_SNR_psi_filtered.csv")
-
-head(psi1_filtered)
-head(psi2_filtered)
-
 ```
 
 
@@ -113,7 +93,7 @@ library(patchwork)
 # hypermod2 sites
 dhu_count = dplyr::count(dhu, Annotation, sort = TRUE)
 dhu_hypermod2 = dplyr::semi_join(dhu, dhu_count[dhu_count$n >= 2,], by = c("Annotation"))
-write.csv(dhu_hypermod2, "A549/DHU_Hypermod2.csv")
+write.csv(dhu_hypermod2, "DHU_Hypermod2.csv")
 
 psi_count = dplyr::count(psi, Annotation, sort = TRUE)
 psi_hypermod2 = dplyr::semi_join(psi, psi_count[psi_count$n >= 2,], by = c("Annotation"))
@@ -142,7 +122,7 @@ b2 = ggplot(psi_counts, aes(x = PSI_cat, y = nTranscripts)) +
 
 b1 + b2 + plot_layout(ncol = 2)
 
-ggsave("A549/Figure6_combined_hypermod_barplot.pdf")
+ggsave("Figure6_combined_hypermod_barplot.pdf")
 
 
 ```
@@ -158,13 +138,13 @@ library(txdbmaker)
 library(tidyr)
 
 # USE MANE Select Refseq for region assignment
-if(!file.exists("A549/GTF_MANE_refseq.gtf")){
-  gtf = import("A549/MANE.GRCh38.v1.5.refseq_genomic.gtf.gz")
+if(!file.exists("GTF_MANE_refseq.gtf")){
+  gtf = import("MANE.GRCh38.v1.5.refseq_genomic.gtf.gz")
   gtf_mane = gtf[!is.na(gtf$tag) & gtf$tag == "MANE Select"]
-  export(gtf_mane, "A549/GTF_MANE_refseq.gtf")
+  export(gtf_mane, "GTF_MANE_refseq.gtf")
 }
 
-txdb = makeTxDbFromGFF("A549/GTF_MANE_refseq.gtf")
+txdb = makeTxDbFromGFF("GTF_MANE_refseq.gtf")
 
 #setup regions
 UTR5 = unlist(fiveUTRsByTranscript(txdb))
@@ -285,7 +265,7 @@ p4 = ggplot(counts[counts$type == "psi.n",], aes(x = "", y = n, fill = region)) 
     theme_void()
 
 p3 + p4 + plot_layout(guides = "collect")
-ggsave("A549/Figure6_regions_raw.pdf")
+ggsave("Figure6_regions_raw.pdf")
 counts
 
 
@@ -329,7 +309,7 @@ addWorksheet(wb, "multimod_dhu")
 writeData(wb, "multimod_dhu", temp[temp$Mod == "DHU", c("Annotation", "chr", "position", "mm.WT", "mm.IVT", "Verified")])
 addWorksheet(wb, "multimod_psi")
 writeData(wb, "multimod_psi", temp[temp$Mod == "PSI", c("Annotation", "chr", "position", "mm.WT", "mm.IVT", "Verified")])
-saveWorkbook(wb, "A549/Multimod_IGV_tracker.xlsx", overwrite = TRUE)
+saveWorkbook(wb, "Multimod_IGV_tracker.xlsx", overwrite = TRUE)
 
 ```
 
@@ -403,13 +383,13 @@ addWorksheet(wb, "multimod_dhu")
 writeData(wb, "multimod_dhu", mm_dhu)
 addWorksheet(wb, "multimod_psi")
 writeData(wb, "multimod_psi", mm_psi)
-saveWorkbook(wb, "A549/Annotated_Multimod_Sites.xlsx", overwrite = TRUE)
+saveWorkbook(wb, "Annotated_Multimod_Sites.xlsx", overwrite = TRUE)
 ```
 
 # Frequency Bubble Plot + extras (PANEL D, E, F)
 ```{r}
 library(ggsignif)
-TPM = read.csv("A549/A549_DHU_KOs.csv")
+TPM = read.csv("A549_DHU_KOs.csv")
 
 dhu$Mod = "DHU"
 psi$Mod = "PSI"
@@ -504,7 +484,7 @@ co_plot = ggplot(data = co, aes(x = group, y = frac, fill = group)) +
 # assemble
 right = stack / co_plot
 final = (left | right) + plot_layout(widths = c(3, 1))
-ggsave("A549/Figure6_panelDEF.pdf", width = 16, height = 8)
+ggsave("Figure6_panelDEF.pdf", width = 16, height = 8)
 
 ```
 
@@ -517,13 +497,13 @@ mm_psi = multimod[multimod$Mod == "PSI",] %>% dplyr::select(Annotation, chr, psi
 # get nearest neighbor for each transcript
 # Nearest Neighbor With Transcript Distance (on only exonic positions)
 # USE MANE Select Refseq for gene_id
-if(!file.exists("A549/GTF_MANE_refseq.gtf")){
-  gtf = import("A549/MANE.GRCh38.v1.5.refseq_genomic.gtf.gz")
+if(!file.exists("GTF_MANE_refseq.gtf")){
+  gtf = import("MANE.GRCh38.v1.5.refseq_genomic.gtf.gz")
   gtf_mane = gtf[!is.na(gtf$tag) & gtf$tag == "MANE Select"]
-  export(gtf, "A549/GTF_MANE_refseq.gtf")
+  export(gtf, "GTF_MANE_refseq.gtf")
 }
 
-txdb = makeTxDbFromGFF("A549/GTF_MANE_refseq.gtf")
+txdb = makeTxDbFromGFF("GTF_MANE_refseq.gtf")
 
 exons = exonsBy(txdb, by = "tx", use.names = TRUE)
 tx_len = transcriptLengths(txdb, with.cds_len=TRUE, with.utr5_len=TRUE, with.utr3_len=TRUE) 
@@ -575,7 +555,7 @@ ggplot(nn, aes(x = dist)) +
 
 nrow(nn)
 
-ggsave("A549/Figure6_exonic_transcript_distance.pdf")
+ggsave("Figure6_exonic_transcript_distance.pdf")
 
 ```
 
@@ -621,7 +601,7 @@ ggplot(tiles, aes(dhu.region, psi.region, fill = n)) +
 
 multimod[order(multimod$Annotation),]
 
-ggsave("A549/Figure6_multimod_regionchange.pdf")
+ggsave("Figure6_multimod_regionchange.pdf")
 
 # make tiles
 tiles = pairs %>%
@@ -693,7 +673,7 @@ ggplot(results, aes(x = Cluster, y = Term, size = GeneRatio, color = P.value)) +
         panel.grid.major.y = element_line(color = "grey80"),
         panel.grid.major.x = element_line(color = "grey80"))
 
-ggsave("A549/Figure6_GO.pdf", width = 12, height = 8)
+ggsave("Figure6_GO.pdf", width = 12, height = 8)
   
 
 ```
@@ -814,7 +794,7 @@ ggplot(combined_norm, aes(x = mid, y = weight, fill = Mod)) +
        title = "Site Distance To Splice Junction \n(MANE Select; Introns and Sites on Terminal Exons Removed)", fill = "") +
   theme_classic()
 
-ggsave("A549/Figure6_dist_to_splice_bothmods_overlaid_MANE.pdf", width = 9)
+ggsave("Figure6_dist_to_splice_bothmods_overlaid_MANE.pdf", width = 9)
 
 shapiro.test(combined[combined$Mod == 'PSI', 'dist_min_signed_log10'])
 shapiro.test(combined[combined$Mod == 'DHU', 'dist_min_signed_log10'])
@@ -826,7 +806,7 @@ wilcox.test(combined[combined$Mod == 'PSI', 'dist_min'], combined[combined$Mod =
 ```{r}
 library(readxl)
 # TPM
-TPM = read.csv("A549/A549_DHU_KOs.csv")
+TPM = read.csv("A549_DHU_KOs.csv")
 
 # Means
 TPM$DUS1L_KO_mean = rowMeans(TPM[, c("DUS1L_KO_1.TPM", "DUS1L_KO_2.TPM")])
@@ -909,7 +889,7 @@ k3y = ggplot(data = comp, aes(y = WT_log)) +
 
 (k3x + plot_spacer() + mm + k3y) + plot_layout(ncol = 2, widths = c(4, 1), heights = c(1, 4), guides = "collect") & theme(legend.position = "right")
 
-ggsave("A549/Figure6_multimod_KDE.pdf", width = 9)
+ggsave("Figure6_multimod_KDE.pdf", width = 9)
 ```
 
 
@@ -955,7 +935,7 @@ p4 = make_pie("A549/PSI_cdsutr_base_aa_new.csv", "PSI Site Position in Codon", l
 
 p4 + p3 + plot_layout(ncol = 2)
 
-ggsave("A549/combined_codon_pie_abudnance.pdf", width = 10, height = 6, device = "pdf")
+ggsave("combined_codon_pie_abudnance.pdf", width = 10, height = 6, device = "pdf")
 
 
 ```
@@ -971,13 +951,13 @@ library(r2r)
 # Get Elligible Us (Eligible uridines were calculated from CDS sequences of MANE Select transcripts.)
 if(!file.exists("eligible_U_counts.csv")) {
 
-  if(!file.exists("A549/GTF_MANE.gtf")){
-    gtf = import("A549/MANE.GRCh38.v1.5.ensembl_genomic.gtf.gz")
-    gtf_mane = gtf[!is.na(gtf$tag) & gtf$tag == "A549/MANE_Select"]
-    export(gtf_mane, "A549/GTF_MANE.gtf")
+  if(!file.exists("GTF_MANE.gtf")){
+    gtf = import("MANE.GRCh38.v1.5.ensembl_genomic.gtf.gz")
+    gtf_mane = gtf[!is.na(gtf$tag) & gtf$tag == "MANE_Select"]
+    export(gtf_mane, "GTF_MANE.gtf")
   }
   
-  gtf = import("A549/GTF_MANE.gtf")
+  gtf = import("GTF_MANE.gtf")
   seqlevelsStyle(txdb) = "UCSC"
   
   cds = gtf[gtf$type == "CDS"]
@@ -1015,9 +995,9 @@ if(!file.exists("eligible_U_counts.csv")) {
   cc = aggregate(total_Us ~ aa, data = cc_codon, FUN = sum)
   names(cc) = c("amino_acid", "Us")
   
-  write.csv(cc, "A549/eligible_U_counts.csv")
+  write.csv(cc, "eligible_U_counts.csv")
 } else {
-  cc = read.csv("A549/eligible_U_counts.csv")
+  cc = read.csv("A549eligible_U_counts.csv")
 }
 ```
 
@@ -1061,6 +1041,6 @@ ggplot(data = aa_count, aes(x = amino_acid, y = weight, fill = Mod)) +
                    labels = c("Ala", "Cys", "Asp","Phe", "His", "Ile",  "Leu", "Met","Asn", "Pro", "Arg", "Ser", "Thr", "Val", "Trp", "Tyr")) +
   theme_classic()
 
-ggsave("A549/Figure6_aa_combined.pdf")
+ggsave("Figure6_aa_combined.pdf")
 
 ```

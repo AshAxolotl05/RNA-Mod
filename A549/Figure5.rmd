@@ -1,7 +1,7 @@
 # PANEL A: A549 TPM Normalized by WT 
 ```{r}
 library(limma)
-transcripts = read.csv("A549/A549_DHU_KOs.csv")
+transcripts = read.csv("A549_DHU_KOs.csv")
 
 # Normalization: divide by WT
 transcripts$DUS1L_KO_1.TPM = transcripts$DUS1L_KO_1.TPM / transcripts$WT.TPM
@@ -57,7 +57,7 @@ colnames(means) = select$Gene.Name
 rownames(means) = c("WT", "DUS1L KO","DUS2 KO")
 
 #Plot 
-pdf("A549/Figure5_Writer_TPM_normalized.pdf", width =9)
+pdf("Figure5_Writer_TPM_normalized.pdf", width =9)
 bp = barplot(means,
         beside = TRUE,
         col = c("#F2A6A6", "green", "#56BCF9"),
@@ -116,7 +116,7 @@ library(readxl)
 library(limma)
 
 # load dataframe
-df <- read_excel("A549/Rouhanifard_C188_pivot.xlsx", sheet = "Rouhanifard_C188")
+df <- read_excel("Rouhanifard_C188_pivot.xlsx", sheet = "Rouhanifard_C188")
 
 df = dplyr::rename(df, WT_rep1 = `260217_Rouhanifard_S02a_Slot1-2_1_780`, WT_rep2 = `260217_Rouhanifard_S02b_Slot1-2_1_781`,
             DUS1LKO_rep1 = `260217_Rouhanifard_S03a_Slot1-3_1_783`, DUS1LKO_rep2 = `260217_Rouhanifard_S03b_Slot1-3_1_784`, 
@@ -212,7 +212,7 @@ rownames(means_mat) = c("WT", "DUS1L KO", "DUS2 KO")
 
 #Plot
 colors = c("#F2A6A6", "green", "#56BCF9")
-pdf("A549/Figure5_Writer_Protein_norm.pdf", width = 9)
+pdf("Figure5_Writer_Protein_norm.pdf", width = 9)
 
 bp = barplot(means_mat,
         beside = TRUE,

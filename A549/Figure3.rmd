@@ -7,7 +7,7 @@ title: "Figure 3"
 library(readxl)
 library(dplyr)
 
-df = read_excel("A549/Rouhanifard_C188_pivot.xlsx", sheet = "Rouhanifard_C188")
+df = read_excel("Rouhanifard_C188_pivot.xlsx", sheet = "Rouhanifard_C188")
 
 df = dplyr::rename(df, WT_rep1 = `260217_Rouhanifard_S02a_Slot1-2_1_780`, WT_rep2 = `260217_Rouhanifard_S02b_Slot1-2_1_781`,
             DUS1LKO_rep1 = `260217_Rouhanifard_S03a_Slot1-3_1_783`, DUS1LKO_rep2 = `260217_Rouhanifard_S03b_Slot1-3_1_784`, 
@@ -38,12 +38,12 @@ df$Dus2_log = log2(df$DUS2_KO_mean + 1)
 df$DUS1L_log = log2(df$DUS1L_KO_mean + 1)
 
 # Load in dus` and dus2 sites
-df1 = read.csv("A549/DHU_sites_noOrthConfirmed_U-all_manuallyCurated_with_otherKO_DUS1L.csv") # list of DUS1 sites
-df2 = read.csv("A549/DHU_sites_noOrthConfirmed_U-all_manuallyCurated_with_otherKO_DUS2.csv") #list of dus2 sites
+df1 = read.csv("DHU_sites_noOrthConfirmed_U-all_manuallyCurated_with_otherKO_DUS1L.csv") # list of DUS1 sites
+df2 = read.csv("DHU_sites_noOrthConfirmed_U-all_manuallyCurated_with_otherKO_DUS2.csv") #list of dus2 sites
 
 
 # Load in psi Sites
-psi = read.csv("A549/A549_psi.csv")
+psi = read.csv("A549_psi.csv")
 
 # color DHU sites by cell line
 d1sites = df[df$`Gene ID` %in% df1$Annotation & !df$`Gene ID` %in% df2$Annotation,]
@@ -63,7 +63,7 @@ df = df %>% dplyr::select(-`Protein Name`, -`Protein Group Name`, -`Protein Acce
                                  TRUE ~ "Other")) %>%
   dplyr::relocate(WT_rep1, WT_rep2, DUS1LKO_rep1, DUS1LKO_rep2, .after = `Gene ID`)
 
-write.csv(df, "A549/Supplementary_3.1_proteomics.csv", row.names = FALSE)
+write.csv(df, "Supplementary_3.1_proteomics.csv", row.names = FALSE)
 ```
 
 # GO All genes every cluster (enrichR)
@@ -135,7 +135,7 @@ ggplot(results, aes(x = Cluster, y = Term, size = GeneRatio, color = Adjusted.P.
         panel.grid.major.x = element_line(color = "grey80"))
             
 
-ggsave('A549/A549_protein_dotplot.pdf', width = 10, height = 12)
+ggsave('A549_protein_dotplot.pdf', width = 10, height = 12)
 
 
 ```
@@ -144,7 +144,7 @@ ggsave('A549/A549_protein_dotplot.pdf', width = 10, height = 12)
 ```{r}
 library(plotrix)
 
-pdf("A549/Figure3_protein_panelA.pdf", width = 10)
+pdf("Figure3_protein_panelA.pdf", width = 10)
 par(mar = c(5, 4, 3, 3), cex.axis=0.7, cex.lab=0.7)
 
 # add no site
@@ -196,7 +196,7 @@ library(ggplot2)
 library(ggrepel)
 library(patchwork)
 
-TPM = read.csv("A549/A549_DHU_KOs.csv")
+TPM = read.csv("A549_DHU_KOs.csv")
 
 # Means
 TPM$DUS1L_KO_mean = rowMeans(TPM[, c("DUS1L_KO_1.TPM", "DUS1L_KO_2.TPM")])
@@ -302,7 +302,7 @@ right = (k2x + plot_spacer() + p2 + k2y) + plot_layout(ncol = 2, widths = c(4, 1
 
 left | right + plot_layout(guides = "collect", widths = c(3, 1)) & theme(legend.position = "right")
 
-ggsave("A549/Figure3_TPM_protein_KDE.pdf", width = 22, height = 8)
+ggsave("Figure3_TPM_protein_KDE.pdf", width = 22, height = 8)
 
 # Supplementary Table 3.2
 
@@ -379,7 +379,7 @@ perm_test_outside = function(col1, col2, title) {
   
   hist(null, breaks = 30, main = title, xlab = "Number of D site Containing Genes Outside Box")
   abline(v = obs, col = "red")
-  text(x = obs - 3, y = 800, label = "Observed Number\n of Genes", cex = 0.8)
+  text(x = obs - 4, y = 800, label = "Observed Number\n of Genes", cex = 0.8)
 
 }
 
