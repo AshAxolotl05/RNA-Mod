@@ -11,11 +11,11 @@ library(data.table)
 site_cols = c("Annotation", "chr", "position", "strand", "kmer")
 
 #MAKE DHU df
-d1 = fread("C:/Users/scull/RNA-Mod/DHU_sites_noOrthConfirmed_U-all_manuallyCurated_with_otherKO_DUS1L.csv") %>% 
+d1 = fread("DHU_sites_noOrthConfirmed_U-all_manuallyCurated_with_otherKO_DUS1L.csv") %>% 
   dplyr::filter(mmWTminusKO > 10 & mm.IVT < 10 & N_reads_WT > 10 & (N_reads_DUS1LKO_rep1 > 10 | N_reads_DUS1LKO_rep2 > 10)) %>%
   dplyr::select(all_of(site_cols), mm.IVT, mm.WT, mm.DUS1LKO_rep1, mm.DUS1LKO_rep2, N_reads_WT, N_reads_DUS1LKO_rep1, N_reads_DUS1LKO_rep2, mm.DUS2KO_rep1, mm.DUS2KO_rep2, N_reads_DUS2KO_rep1, N_reads_DUS2KO_rep2) 
 
-d2 = fread("C:/Users/scull/RNA-Mod/DHU_sites_noOrthConfirmed_U-all_manuallyCurated_with_otherKO_DUS2.csv") %>% 
+d2 = fread("DHU_sites_noOrthConfirmed_U-all_manuallyCurated_with_otherKO_DUS2.csv") %>% 
   dplyr::filter(mmWTminusKO > 10 & mm.IVT < 10 & N_reads_WT > 10 & (N_reads_DUS2KO_rep1 > 10 | N_reads_DUS2KO_rep2 > 10)) %>%
   dplyr::select(all_of(site_cols), mm.IVT, mm.WT, mm.DUS1LKO_rep1, mm.DUS1LKO_rep2, N_reads_WT, N_reads_DUS1LKO_rep1, N_reads_DUS1LKO_rep2, mm.DUS2KO_rep1, mm.DUS2KO_rep2, N_reads_DUS2KO_rep1, N_reads_DUS2KO_rep2)
 
@@ -28,7 +28,7 @@ UtoC = function(Ccol, Tcol){
 }
 
 # filter psis before adding in other KO columns for speed + file size
- psi1 = fread("C:/Users/scull/RNA-Mod/DUS1L_merged_pvals_all.csv") %>%
+ psi1 = fread("DUS1L_merged_pvals_all.csv") %>%
   dplyr::select(all_of(site_cols), N_reads_WT, T_WT, C_WT, T_IVT, C_IVT,
                 N_reads_DUS1LKO_rep1, T_DUS1LKO_rep1, C_DUS1LKO_rep1,
                 N_reads_DUS1LKO_rep2, T_DUS1LKO_rep2, C_DUS1LKO_rep2) %>%
@@ -39,7 +39,7 @@ UtoC = function(Ccol, Tcol){
   dplyr::filter(mm.WT - mm.IVT > 10 &  mm.IVT < 10 & N_reads_WT > 10 & (N_reads_DUS1LKO_rep1 > 10 | N_reads_DUS1LKO_rep2 > 10), !position %in% dhu$position)
 
 
-psi2 = fread("C:/Users/scull/RNA-Mod/DUS2_merged_pvals_all.csv") %>%
+psi2 = fread("DUS2_merged_pvals_all.csv") %>%
   dplyr::select(all_of(site_cols), N_reads_WT, T_WT, C_WT, T_IVT, C_IVT,
                 N_reads_DUS2KO_rep1, T_DUS2KO_rep1, C_DUS2KO_rep1,
                 N_reads_DUS2KO_rep2, T_DUS2KO_rep2, C_DUS2KO_rep2) %>%
@@ -55,9 +55,8 @@ psi = distinct(dplyr::inner_join(psi1, psi2, by = c(site_cols, "mm.IVT", "mm.WT"
   dplyr::select(all_of(site_cols), mm.IVT, mm.WT, mm.DUS1LKO_rep1, mm.DUS1LKO_rep2, mm.DUS2KO_rep1, mm.DUS2KO_rep2,
                 N_reads_WT, N_reads_DUS1LKO_rep1, N_reads_DUS1LKO_rep2, N_reads_DUS2KO_rep1, N_reads_DUS2KO_rep2) 
 
-psi #1967 #distinct(psi, chr, position) = 1812 unique sites
-dhu # 720 #36 shared d1 + d2 sites, 681 unique d2 sites, 43 unique d1 sites 
-# union(distinct(d2, chr, position), distinct(d1, chr, position)) = distinct(dhu, chr, position) = 688 sites 
+psi #1964 #distinct(psi, chr, position) = 1811 unique sites
+dhu # 780 #34 shared d1 + d2 sites, 738 unique d2 sites, 39 unique d1 sites 
 
 write.csv(psi, "A549_psi.csv")
 ```
@@ -165,7 +164,7 @@ library(tidyr)
 if(!file.exists("GTF_MANE_refseq.gtf")){
   gtf = import("C:\\Users\\scull\\RNA-Mod\\MANE.GRCh38.v1.5.refseq_genomic.gtf.gz")
   gtf_mane = gtf[!is.na(gtf$tag) & gtf$tag == "MANE Select"]
-  export(gtf, "GTF_MANE_refseq.gtf")
+  export(gtf_mane, "GTF_MANE_refseq.gtf")
 }
 
 txdb = makeTxDbFromGFF("GTF_MANE_refseq.gtf")
@@ -240,8 +239,57 @@ ggplot(data = counts, aes(x = region, fill = type, y = nnorm)) +
   labs(fill = "", x = "", y = "Number of RNA modified Sites \nper 1000 Uridines in Region") + 
   theme_classic()
 
+p1 = ggplot(counts[counts$type == "dhu.n",], aes(x = "", y = nnorm, fill = region)) +
+    geom_bar(stat = "identity", width = 1) +
+    coord_polar(theta = "y") +
+    scale_fill_manual(values = c(
+      "3' UTR" = "#F8766D",
+      "5' UTR" = "#C77CFF",
+      "CDS" = "#00BFC4"), drop = FALSE) +
+    geom_text(aes(label = ifelse(n > 0, as.character(round(nnorm, digits = 4)), "")), position = position_stack(vjust = 0.5)) +
+    labs(fill = NULL, x = NULL, y = NULL, title = "Number of DHU Sites \nper 1000 Uridines in Region") +
+    theme_void()
+
+p2 = ggplot(counts[counts$type == "psi.n",], aes(x = "", y = nnorm, fill = region)) +
+    geom_bar(stat = "identity", width = 1) +
+    coord_polar(theta = "y") +
+    scale_fill_manual(values = c(
+      "3' UTR" = "#F8766D",
+      "5' UTR" = "#C77CFF",
+      "CDS" = "#00BFC4"), drop = FALSE) +
+    geom_text(aes(label = ifelse(n > 0, as.character(round(nnorm, digits = 4)), "")), position = position_stack(vjust = 0.5)) +
+    labs(fill = NULL, x = NULL, y = NULL, title = "Number of PSI Sites \nper 1000 Uridines in Region") +
+    theme_void()
+
+
+p1 + p2 + plot_layout(guides = "collect")
+
 ggsave("Figure6_regions_normalized.pdf")
 
+p3 = ggplot(counts[counts$type == "dhu.n",], aes(x = "", y = n, fill = region)) +
+    geom_bar(stat = "identity", width = 1) +
+    coord_polar(theta = "y") +
+    scale_fill_manual(values = c(
+      "3' UTR" = "#F8766D",
+      "5' UTR" = "#C77CFF",
+      "CDS" = "#00BFC4"), drop = FALSE) +
+    geom_text(aes(label = ifelse(n > 0, as.character(n), "")), position = position_stack(vjust = 0.5)) +
+    labs(fill = NULL, x = NULL, y = NULL, title = "Number of DHU Sites in Region") +
+    theme_void()
+
+p4 = ggplot(counts[counts$type == "psi.n",], aes(x = "", y = n, fill = region)) +
+    geom_bar(stat = "identity", width = 1) +
+    coord_polar(theta = "y") +
+    scale_fill_manual(values = c(
+      "3' UTR" = "#F8766D",
+      "5' UTR" = "#C77CFF",
+      "CDS" = "#00BFC4"), drop = FALSE) +
+    geom_text(aes(label = ifelse(n > 0, as.character(n), "")), position = position_stack(vjust = 0.5)) +
+    labs(fill = NULL, x = NULL, y = NULL, title = "Number of PSI Sites in Region") +
+    theme_void()
+
+p3 + p4 + plot_layout(guides = "collect")
+ggsave("Figure6_regions_raw.pdf")
 counts
 
 
@@ -454,7 +502,7 @@ co_plot = ggplot(data = co, aes(x = group, y = frac, fill = group)) +
   geom_errorbar(aes(ymin = frac - sd, ymax = frac + sd), width = 0.3) +
   scale_fill_manual(values = c("Observed" = "#A692C6", "Expected (Randomized)" = "grey"), guide = "none") +
   labs(title = "Co-occurrence of D and ψ", y = "Fraction of All Transcripts", fill = "") +
-  geom_signif(y_position = 0.008, xmin = 1, xmax = 2, annotation = paste0("p = ", round(pval, digits = 4))) + 
+  geom_signif(y_position = 0.004, xmin = 1, xmax = 2, annotation = paste0("p = ", round(pval, digits = 4))) + 
   theme_classic() +
   theme(axis.title.x = element_blank(), plot.title = element_text(face = "bold"))
   
@@ -783,6 +831,8 @@ wilcox.test(combined[combined$Mod == 'PSI', 'dist_min'], combined[combined$Mod =
 
 # KDE plot (PANEL G)
 ```{r}
+library(readxl)
+# TPM
 TPM = read.csv("A549_DHU_KOs.csv")
 
 # Means
@@ -793,6 +843,34 @@ TPM$DUS1L_log_TPM = log2(TPM$DUS1L_KO_mean + 1)
 TPM$DUS2_log_TPM = log2(TPM$DUS2_KO_mean + 1)
 TPM$WT_log_TPM = log2(TPM$WT.TPM + 1)
 
+# Protein
+df = read_excel("Rouhanifard_C188_pivot.xlsx", sheet = "Rouhanifard_C188")
+
+df = dplyr::rename(df, WT_rep1 = `260217_Rouhanifard_S02a_Slot1-2_1_780`, WT_rep2 = `260217_Rouhanifard_S02b_Slot1-2_1_781`,
+            DUS1LKO_rep1 = `260217_Rouhanifard_S03a_Slot1-3_1_783`, DUS1LKO_rep2 = `260217_Rouhanifard_S03b_Slot1-3_1_784`, 
+            DUS2KO_rep1 = `260217_Rouhanifard_S01a_Slot1-1_1_777`, DUS2KO_rep2 = `260217_Rouhanifard_S01b_Slot1-1_1_778`)
+
+# handle NA
+for (col in names(df)) {
+  if (is.numeric(df[[col]])) {
+    df[[col]][is.na(df[[col]])] <- 0
+  }
+}
+
+ df = df[grepl("HUMAN", df$`Protein Name`) &
+           ((df$WT_rep1 > 0 & df$WT_rep2 > 0) | (df$DUS1LKO_rep1 > 0 & df$DUS1LKO_rep2 > 0) |(df$DUS2KO_rep1 > 0 & df$DUS2KO_rep2 > 0)),]
+
+#  Biological replicates
+df$WT_BIOL1 = rowMeans(cbind(df$WT_rep1, df$WT_rep2))
+df$DUS1L_KO_BIOL1  = rowMeans(cbind(df$DUS1LKO_rep1, df$DUS1LKO_rep2))
+df$DUS2_KO_BIOL1  = rowMeans(cbind(df$DUS2KO_rep1, df$DUS2KO_rep2))
+
+# add logs
+df$WT_log = log2(df$WT_BIOL1 + 1)
+df$Dus2_log = log2(df$DUS2_KO_BIOL1 + 1)
+df$DUS1L_log = log2(df$DUS1L_KO_BIOL1 + 1)
+
+# Merge
 comp = merge(TPM, df, by.x = "Gene.Name", by.y = "Gene ID") %>% dplyr::select(Gene.Name, WT_log, DUS1L_log, Dus2_log, WT_log_TPM, DUS1L_log_TPM, DUS2_log_TPM)
 comp = comp %>% group_by(Gene.Name) %>% summarise(across(contains("_log"), ~ median(.x, na.rm = TRUE)))
 
@@ -807,10 +885,9 @@ comp = comp[order(comp$site),]
 
 
 # Multimod + Hypermod
-hypermod2 = read.csv("DHU_Hypermod2.csv")
 
 comp$Type = "Other"
-comp$Type[comp$Gene.Name %in% hypermod2$Annotation] = "DHU Hypermod Type 2"
+comp$Type[comp$Gene.Name %in% dhu_hypermod2$Annotation] = "DHU Hypermod Type 2"
 comp$Type[comp$Gene.Name %in% multimod$Annotation] = "Multimod"
 
 mm = ggplot(data = comp, aes(y = WT_log_TPM, x = WT_log, color = Type)) +
@@ -839,7 +916,7 @@ k3y = ggplot(data = comp, aes(y = WT_log)) +
 
 (k3x + plot_spacer() + mm + k3y) + plot_layout(ncol = 2, widths = c(4, 1), heights = c(1, 4), guides = "collect") & theme(legend.position = "right")
 
-ggsave("WT_mm_TPM_vs_Protein.pdf", width = 9)
+ggsave("Figure6_multimod_KDE.pdf", width = 9)
 ```
 
 
@@ -913,37 +990,38 @@ if(!file.exists("eligible_U_counts.csv")) {
   cds = gtf[gtf$type == "CDS"]
   cds_by_tx = split(cds, cds$transcript_id)
   
+  # explicit transcription order (strand-aware)
+  cds_by_tx = endoapply(cds_by_tx, function(x)
+    if (all(strand(x) == "-")) x[order(start(x), decreasing = TRUE)]
+    else                       x[order(start(x))])
+  
+  
   seqs = extractTranscriptSeqs(BSgenome.Hsapiens.UCSC.hg38, cds_by_tx)
-  seqs = seqs[width(seqs) %% 3 == 0 & substr(seqs, 1, 3) == "ATG"] # keep only sequences with a valid length + start codon
-  aa = translate(seqs)
-  names(aa) = NULL
   
-  seqs
-  aa
+  # Keep only seqs with ATG start codon and valid length
+  keep = width(seqs) %% 3 == 0 & as.character(subseq(seqs, 1, 3)) == "ATG"
+  message(sum(keep), " of ", length(seqs), " transcripts kept")
+  seqs = seqs[keep]
   
-  # Count Eligible Us
-  codon_counts = hashmap()
+  # COncatenate
+  all_cds = unlist(seqs)
   
-  for(i in seq_along(seqs)){
-    for(j in seq(1, nchar(seqs[i]), by = 3)){
-      codon = substr(seqs[i], j, j + 2)
-      aa_seq = as.character(aa[i])
-      acid = substr(aa_seq, (j + 2) / 3, (j + 2) / 3)
+  # in-frame, non-overlapping codon counts: a named vector of 64 counts
+  codon_n = oligonucleotideFrequency(all_cds, width = 3, step = 3)
   
-      if(has_key(codon_counts, acid)){
-        codon_counts[[acid]] = codon_counts[[acid]] + letterFrequency(DNAString(codon), "T", as.prob = FALSE)
-      } else {
-        codon_counts[[acid]] = letterFrequency(DNAString(codon), "T", as.prob = FALSE)
-      }
-      
-      if(i %% 1000 == 0 & j == 1){
-      cat(i, "\n")
-      }
-    }
-  }
   
-  print(unlist(r2r::keys(codon_counts)))
-  cc = data.frame(amino_acid = unlist(r2r::keys(codon_counts)), Us = unlist(r2r::values(codon_counts)))
+  cc_codon = data.frame(codon = names(codon_n), n = as.numeric(codon_n), stringsAsFactors = FALSE)
+  
+  cod_set = DNAStringSet(cc_codon$codon)
+  cc_codon$aa = as.character(translate(cod_set))
+  cc_codon$Us = as.integer(letterFrequency(cod_set, "T")) # per single appearance of codon
+  
+  
+  # Count Eligible Us per amino acid across all CDS 
+  cc_codon$total_Us = cc_codon$n * cc_codon$Us
+  cc = aggregate(total_Us ~ aa, data = cc_codon, FUN = sum)
+  names(cc) = c("amino_acid", "Us")
+  
   write.csv(cc, "eligible_U_counts.csv")
 } else {
   cc = read.csv("eligible_U_counts.csv")
@@ -952,22 +1030,15 @@ if(!file.exists("eligible_U_counts.csv")) {
 
 ```{r}
 # PSI
-codons_psi = read.csv("PSI_cdsutr_base_aa.csv", header = T)
-codons_psi[codons_psi$coden_type == "Start codon", c("Annotation", "position","kmer", "coden_type", "coden", "amino_acid", "strand")]
-codons_psi[codons_psi$coden_type == "Stop codon", c("Annotation", "position","kmer", "coden_type", "coden", "amino_acid", "strand")]
-
-
-# PSI
-codons = codons[codons$coden_type != "Stop coden",]
-aa_count_psi = count(codons, amino_acid, sort = TRUE)
+codons_psi = read.csv("PSI_cdsutr_base_aa_new.csv", header = T)
+codons_psi = codons_psi[codons_psi$codon_type != "Stop codon",]
+aa_count_psi = count(codons_psi, amino_acid, sort = TRUE)
 
 # DUS
-codons = read.csv("DHU_cdsutr_base_aa.csv")
-codons[codons$coden_type == "Start codon", c("Annotation", "position", "kmer", "coden_type", "coden", "amino_acid", "strand")]
-codons[codons$coden_type == "Stop codon", c("Annotation", "position", "kmer", "coden_type", "coden", "amino_acid", "strand")]
+codons_dhu = read.csv("DHU_cdsutr_base_aa_new.csv")
+codons_dhu = codons_dhu[codons_dhu$codon_type != "Stop codon" ,]
+aa_count_dhu = count(codons_dhu, amino_acid, sort = TRUE)
 
-
-aa_count_dhu = count(codons, amino_acid, sort = TRUE)
 
 # Add 0 values for aa missing in DHU and included in PSI
 for (a in setdiff(aa_count_psi$amino_acid, aa_count_dhu$amino_acid)){
@@ -993,8 +1064,8 @@ ggplot(data = aa_count, aes(x = amino_acid, y = weight, fill = Mod)) +
   geom_col(position = "dodge") +
   labs(x = "Amino Acid", y = "Fraction of Modification Sites in the CDS \n(Normalized: Sites per 1000 Eligible Uridines)", fill = "") +
   scale_fill_manual( values = c("DHU" = "royalblue", "PSI" = "coral")) + 
-  scale_x_discrete(limits = c("A", "C", "D", "F", "G", "H", "I", "L", "M", "N", "P", "R", "S", "T", "V", "W", "Y"),
-                   labels = c("Ala", "Cys", "Asp","Phe",  "Gly", "His", "Ile",  "Leu", "Met","Asn", "Pro", "Arg", "Ser", "Thr", "Val", "Trp", "Tyr")) +
+  scale_x_discrete(limits = c("A", "C", "D", "F", "H", "I", "L", "M", "N", "P", "R", "S", "T", "V", "W", "Y"),
+                   labels = c("Ala", "Cys", "Asp","Phe", "His", "Ile",  "Leu", "Met","Asn", "Pro", "Arg", "Ser", "Thr", "Val", "Trp", "Tyr")) +
   theme_classic()
 
 ggsave("aa_combined.pdf")
