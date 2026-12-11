@@ -270,13 +270,13 @@ library(tidyr)
 library(dplyr)
 library(seqinr)
 
-trub1 = read.csv("HeLa/TRUB1_sites_WT_minus_KO_over20_WT_reads_over_10_NOMOTIF.csv") 
+trub1 = read.csv("TRUB1_sites_WT_minus_KO_over20_WT_reads_over_10_NOMOTIF.csv") 
 
 multi = dplyr::count(trub1, position) %>% dplyr::filter(n > 1)
 
 # Get the coding sites
 # Assign Region
-txdb = txdbmaker::makeTxDbFromGFF("HeLa/humanAnnotation.gff", format = "gff")
+txdb = txdbmaker::makeTxDbFromGFF("humanAnnotation.gff", format = "gff")
 
 utr5 = unlist(fiveUTRsByTranscript(txdb, use.names = TRUE))
 cds  = unlist(cdsBy(txdb, by = "tx", use.names = TRUE))
@@ -421,7 +421,21 @@ assign_region = function(sites, utr5, cds, utr3, refseq_map) {
 
 trub1 = assign_region(trub1, utr5, cds, utr3, refseq_map)
 trub1 = trub1[trub1$region == "CDS",]
-write.csv(trub1, "HeLa/High_Occupancy_TRUB1_CDS_sites.csv", row.names = FALSE)
+
+# Supplementary tables
+orthogonal = read.csv("orthogonal.hg38_noPsiSeq.csv") %>%
+  dplyr::filter(CellLine == "HeLa") %>%
+  dplyr::group_by(across(all_of(c("Annotation", "chr", "position")))) %>%
+  dplyr::summarise(
+    BID.seq = any(ortho == "BID.seq"),
+    CeU.seq = any(ortho == "CeU.seq"),
+    PRAISE  = any(ortho == "PRAISE"),
+    RBS.seq = any(ortho == "RBS.seq"),
+    .groups = "drop"
+  )
+
+write.csv(trub1, "High_Occupancy_TRUB1_CDS_sites.csv", row.names = FALSE)
+write.csv(dplyr::inner_join(trub1, orthogonal, by = c("chr", "position")), "SLAVOV_orthogonally_validated_PSI.csv")
 
 # Main Loop
 sequences_t = c()
@@ -474,19 +488,20 @@ for(i in 1:nrow(trub1)){
 write.fasta(
   sequences = as.list(sequences_t),  # list of sequences
   names = row_names_t,                 # sequence names
-  file.out = "HeLa/TRUB1_site_variants_trypsin.fasta",      # output file name
+  file.out = "TRUB1_site_variants_trypsin.fasta",      # output file name
   nbchar = 80
 )
 
 write.fasta(
   sequences = as.list(sequences_l),  # list of sequences
   names = row_names_l,                 # sequence names
-  file.out = "HeLa/TRUB1_site_variants_lyscC.fasta",      # output file name
+  file.out = "TRUB1_site_variants_lyscC.fasta",      # output file name
   nbchar = 80
 )
 
 
 ```
+
 
 # for Priyanka
 ```{r}
